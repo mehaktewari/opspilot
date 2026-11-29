@@ -39,6 +39,39 @@ jobs:
       - name: Run tests
         run: pytest -q
 
+  agent:
+    name: agent (py${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14"]
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: agent/requirements*.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Run agent tests (scenarios, rules, git + Prometheus end to end)
+        run: pytest -q
+
+      - name: Diagnose every recorded incident
+        run: |
+          for f in scenarios/*.json; do
+            echo "::group::$f"
+            python -m opspilot_agent scenario "$f"
+            echo "::endgroup::"
+          done
+
   docker-build:
     name: docker build (${{ matrix.service }})
     needs: test

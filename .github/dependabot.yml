@@ -1,7 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: pip
-    directories: ["/services/inventory", "/services/orders"]
+    directories: ["/services/inventory", "/services/orders", "/agent"]
     schedule:
       interval: weekly
     groups:
