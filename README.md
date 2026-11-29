@@ -5,7 +5,7 @@
 
 An AI DevOps teammate: it watches a running system, explains incidents in plain English, and proposes fixes (rollback, scale, restart) that a human approves before anything changes.
 
-> Status: **Step 9** — monitoring: Prometheus + Grafana via Argo CD, with unit-tested alert rules.
+> Status: **Step 10** — the agent diagnoses incidents: root cause, suspect commit, proposed revert.
 
 ## Sample app
 
@@ -106,7 +106,8 @@ Every push and pull request runs `.github/workflows/ci.yml`:
 2. **docker-build**: builds each image and checks `/healthz` responds
 3. **k8s-validate**: `helm lint --strict`, then renders the chart for dev, staging and prod and validates each against Kubernetes 1.37 schemas (kubeconform)
 4. **e2e-kind**: creates a real kind cluster, installs the chart with Helm and runs a smoke test
-5. **monitoring-validate**: `promtool check rules` + `promtool test rules` (alert unit tests) and dashboard JSON check
+5. **agent**: 24 tests incl. recorded incidents and an end-to-end run against a temp git repo + fake Prometheus
+6. **monitoring-validate**: `promtool check rules` + `promtool test rules` (alert unit tests) and dashboard JSON check
 
 ## Monitoring
 
@@ -143,8 +144,22 @@ Runbooks live in `docs/runbooks/`.
 3. Within ~2 minutes `OpsPilotHighErrorRate` fires (Prometheus → Alerts).
 4. `git revert HEAD && git push`: Argo CD rolls back, errors drop, the alert resolves.
 
-This is the incident OpsPilot's AI agent will investigate next: find the bad commit,
+This is the incident OpsPilot's agent diagnoses (see below): find the bad commit,
 tell inventory (cause) apart from orders (collateral), and propose the revert.
+
+## Incident agent
+
+`agent/` reads an incident (alert, per-service error rates, recent commits, the service dependency map
+from the Helm values) and writes a report like this:
+
+> **Verdict:** Bad deploy (confidence 90%)
+> inventory started failing 30s after commit a1b2c3d ("test(demo): simulate a bad inventory release")
+> was deployed. orders is failing only because it calls inventory. Reverting a1b2c3d should restore service.
+
+It separates the root cause from services that only fail because they depend on it, rules out unrelated
+commits with a reason, and proposes `git revert` (which Argo CD then rolls out). It never acts on its own.
+It runs without a cluster against recorded incidents, and against real Prometheus + git when one is up.
+See [agent/README.md](agent/README.md).
 
 ## Container images
 
@@ -190,7 +205,8 @@ Findings are uploaded as SARIF to the repo's **Security → Code scanning** tab.
 - [ ] Automatic promotion to staging/prod
 - [x] Prometheus + Grafana via Argo CD, dashboard, alert rules with unit tests
 - [ ] Logs (Loki) and alert routing (Alertmanager)
-- [ ] AI agent (read-only tools, root-cause summaries)
+- [x] Incident agent: root cause vs side effects, suspect commit, proposed revert (rule-based, tested)
+- [ ] LLM-written explanations on top of the agent's evidence
 - [ ] Dashboard + approval flow
 - [ ] Guarded write actions (rollback/scale) with OPA
 - [ ] RAG over runbooks, AI red-team tests in CI
