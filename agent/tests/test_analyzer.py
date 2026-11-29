@@ -70,3 +70,13 @@ def test_topology_beats_timing_when_downstream_looks_first():
     assert d.root_cause_service == "inventory"
     assert d.collateral_services == ["orders"]
     assert d.verdict == "dependency_failure"
+
+
+def test_no_made_up_dependency_when_alerted_service_is_healthy():
+    """Alert on inventory, but only orders is failing. inventory does not call orders, so the
+    agent must not claim orders is 'upstream' of inventory."""
+    orders = ServiceSignals(stepped(0, 0.5, 600), flat(2.0), flat(0))
+    d = diagnose(incident({"inventory": healthy(), "orders": orders}, alert_service="inventory"))
+    assert d.verdict != "dependency_failure"
+    assert d.root_cause_service == "orders"
+    assert "does not depend on" in d.summary

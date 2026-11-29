@@ -153,7 +153,20 @@ def diagnose(incident: Incident, settings: Settings | None = None) -> Diagnosis:
             action=ProposedAction("investigate", root,
                                   "check pod events, memory limits and node pressure (kubectl describe pod, docker stats)"))
 
-    if root != incident.alert.service:
+    alerted = incident.alert.service
+    if root != alerted and root not in _upstream_closure(alerted, deps):
+        # The alerted service isn't failing and doesn't call the one that is: don't invent a link.
+        return Diagnosis(
+            verdict="unknown",
+            summary=f"The alert is for {alerted}, but {alerted}'s own error rate looks normal. "
+                    f"The service actually failing is {root}, which {alerted} does not depend on. "
+                    f"Check the alert's labels, and investigate {root}.",
+            root_cause_service=root, collateral_services=collateral, suspect_commit=None,
+            confidence=0.3, evidence=evidence,
+            action=ProposedAction("investigate", root,
+                                  f"{root} is failing with no recent deploy or restart to explain it"))
+
+    if root != alerted:
         return Diagnosis(
             verdict="dependency_failure",
             summary=f"The alert is for {incident.alert.service}, but the problem is upstream in {root}, "
