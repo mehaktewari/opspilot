@@ -1,7 +1,7 @@
 # Staging: one replica each, internal-only, images from GitHub Container Registry
 image:
   prefix: ghcr.io/mehaktewari/opspilot-
-  tag: main           # CI will pin this to a commit SHA once images are published
+  tag: main           # pinned to sha-<commit> by .github/workflows/promote.yml
   pullPolicy: Always
 
 replicas: 1

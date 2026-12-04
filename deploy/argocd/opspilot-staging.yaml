@@ -1,0 +1,42 @@
+# staging: same chart, values.yaml + values-staging.yaml, its own namespace.
+# Deployed automatically by .github/workflows/promote.yml after CI passes and the images are verified.
+# For a real cluster: scripts/argocd-up.sh only installs dev, so this never runs on the laptop.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: opspilot-staging
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: opspilot
+    opspilot.dev/environment: staging
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/mehaktewari/opspilot.git
+    targetRevision: main
+    path: deploy/helm/opspilot-app
+    helm:
+      releaseName: opspilot
+      valueFiles:
+        - values.yaml
+        - values-staging.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: opspilot-staging
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/enforce-version: latest
+        app.kubernetes.io/part-of: opspilot
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

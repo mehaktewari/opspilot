@@ -1,0 +1,42 @@
+# prod: same chart, values.yaml + values-prod.yaml, its own namespace.
+# Changes only through .github/workflows/promote.yml (manual, approved, and only versions already tested in staging).
+# For a real cluster: scripts/argocd-up.sh only installs dev, so this never runs on the laptop.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: opspilot-prod
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: opspilot
+    opspilot.dev/environment: prod
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/mehaktewari/opspilot.git
+    targetRevision: main
+    path: deploy/helm/opspilot-app
+    helm:
+      releaseName: opspilot
+      valueFiles:
+        - values.yaml
+        - values-prod.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: opspilot-prod
+  syncPolicy:
+    automated:
+      prune: false      # never delete prod resources automatically
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/enforce-version: latest
+        app.kubernetes.io/part-of: opspilot
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
