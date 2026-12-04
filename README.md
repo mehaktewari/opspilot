@@ -91,12 +91,37 @@ kubectl --context kind-opspilot -n argocd port-forward svc/argocd-server 8080:44
 - **Rollback = `git revert`.** Every deploy is a commit, so history, review and undo come for free.
   OpsPilot's AI agent will use exactly this path to roll back a bad release.
 
+## Promotion: dev -> staging -> prod
+
+Every environment is one Argo CD app reading the same chart with its own values file
+(`deploy/argocd/opspilot-{dev,staging,prod}.yaml`). Promoting means committing a new image tag;
+[`.github/workflows/promote.yml`](.github/workflows/promote.yml) does that only after its gates pass.
+
+| | dev | staging | prod |
+|---|---|---|---|
+| Image | built locally | `sha-<commit>` | `X.Y.Z` |
+| When | every push (kind on the laptop) | automatically after **Release images** succeeds on `main` | only by hand: Actions -> Promote -> prod |
+| Gates | CI | CI passed on that commit, both images signed by our release workflow (cosign), chart lints and validates | the version's commit **was deployed to staging before**, images signed, chart valid, `production` environment approval |
+
+Releasing to prod is "ship what you tested":
+
+```bash
+staged=$(python scripts/promote.py current-tag deploy/helm/opspilot-app/values-staging.yaml)  # e.g. sha-1a2b3c4
+git tag -a v1.1.0 "${staged#sha-}" -m "OpsPilot 1.1.0" && git push origin v1.1.0           # builds + signs 1.1.0
+# then: Actions -> Promote -> Run workflow -> environment: prod, version: 1.1.0
+```
+
+Promotion commits are made by `github-actions[bot]` with the gates and the run link in the message,
+so `git log deploy/helm/opspilot-app/values-prod.yaml` is the deployment history, and rolling back
+is a `git revert` like any other change. On the laptop only dev runs; staging and prod are for a real cluster.
+
 ## Run tests
 
 ```bash
 cd services/inventory && pip install -r requirements.txt -r requirements-dev.txt && pytest -q
 cd ../orders && pip install -r requirements.txt -r requirements-dev.txt && pytest -q
-cd ../.. && pip install ./agent -r dashboard/requirements.txt -r dashboard/requirements-dev.txt && (cd dashboard && pytest -q)
+cd ../.. && pytest -q scripts/tests   # promotion logic
+pip install ./agent -r dashboard/requirements.txt -r dashboard/requirements-dev.txt && (cd dashboard && pytest -q)
 ```
 
 ## CI
@@ -110,7 +135,8 @@ Every push and pull request runs `.github/workflows/ci.yml`:
 5. **agent**: 26 tests incl. recorded incidents and an end-to-end run against a temp git repo + fake Prometheus
 6. **policy**: `opa check --strict`, `opa test`, and 28 shared cases with the official OPA binary
 7. **dashboard**: 116 tests (approvals, policy, the executor on real git repos), the same 28 policy cases with regopy, then starts the app and loads every scenario
-8. **monitoring-validate**: `promtool check rules` + `promtool test rules` (alert unit tests) and dashboard JSON check
+8. **promotion logic**: tests for tag pinning and the "was it tested in staging" check
+9. **monitoring-validate**: `promtool check rules` + `promtool test rules` (alert unit tests) and dashboard JSON check
 
 ## Monitoring
 
@@ -241,7 +267,7 @@ Findings are uploaded as SARIF to the repo's **Security → Code scanning** tab.
 - [x] Argo CD (GitOps) with auto-sync and self-heal for dev
 - [x] Laptop-friendly local mode (8 GB): preflight check, slim Argo CD, 1 replica in dev
 - [x] Signed images on GHCR (cosign keyless, SBOM, SLSA provenance)
-- [ ] Automatic promotion to staging/prod
+- [x] Promotion: staging automatically after CI + signature checks, prod by hand and only what ran in staging
 - [x] Prometheus + Grafana via Argo CD, dashboard, alert rules with unit tests
 - [ ] Logs (Loki) and alert routing (Alertmanager)
 - [x] Incident agent: root cause vs side effects, suspect commit, proposed revert (rule-based, tested)
