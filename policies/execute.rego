@@ -34,7 +34,7 @@ allow if {
 	input.action.kind == "git_revert"
 	input.incident.status == "approved"
 	input.incident.verdict == "bad_deploy"
-	input.incident.confidence >= min_confidence
+	confidence_ok
 	input.action.target == input.incident.suspect_commit
 	human_approver
 	input.repo.configured == true
@@ -46,9 +46,14 @@ allow if {
 	input.commit.already_reverted == false
 	count(input.commit.files) > 0
 	count(input.commit.files) <= max_files
-	input.commit.age_hours <= max_age_hours
+	age_ok
 	count(deny) == 0
 }
+
+# Number checks as named rules, so a MISSING number is simply "not ok" in every Rego engine.
+confidence_ok if input.incident.confidence >= min_confidence
+
+age_ok if input.commit.age_hours <= max_age_hours
 
 human_approver if {
 	is_string(input.approval.actor)
@@ -89,7 +94,7 @@ deny contains msg if {
 deny contains "only a bad deploy is fixed by reverting a commit" if not input.incident.verdict == "bad_deploy"
 
 deny contains msg if {
-	not input.incident.confidence >= min_confidence
+	not confidence_ok
 	msg := sprintf("confidence %s is below %v", [confidence_text, min_confidence])
 }
 
@@ -144,7 +149,7 @@ deny contains msg if {
 
 deny contains msg if {
 	input.commit.exists == true
-	not input.commit.age_hours <= max_age_hours
+	not age_ok
 	msg := sprintf("the commit is too old to revert automatically (%s hours, limit %v)", [age_text, max_age_hours])
 }
 

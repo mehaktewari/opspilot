@@ -82,3 +82,11 @@ test_unknown_commit_is_blocked if {
 test_empty_input_is_blocked if {
 	not execute.allow with input as {}
 }
+
+test_missing_numbers_are_reported if {
+	inp := json.remove(good, ["incident/confidence", "commit/age_hours"])
+	d := execute.deny with input as inp
+	"confidence missing is below 0.7" in d
+	"the commit is too old to revert automatically (missing hours, limit 72)" in d
+	not execute.allow with input as inp
+}
