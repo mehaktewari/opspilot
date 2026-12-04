@@ -1,0 +1,81 @@
+"""SQLite storage for incidents, diagnoses and the audit log. Standard library only."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from dataclasses import asdict
+
+from opspilot_agent.models import Diagnosis, Incident
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS incidents (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at  REAL    NOT NULL,
+    alert_name  TEXT    NOT NULL,
+    service     TEXT    NOT NULL,
+    source      TEXT    NOT NULL,          -- e.g. "scenario:bad-deploy" or "live"
+    status      TEXT    NOT NULL,          -- open | approved | rejected | closed
+    diagnosis   TEXT    NOT NULL           -- JSON of the agent's Diagnosis
+);
+CREATE TABLE IF NOT EXISTS audit (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    incident_id INTEGER NOT NULL REFERENCES incidents(id),
+    at          REAL    NOT NULL,
+    actor       TEXT    NOT NULL,
+    action      TEXT    NOT NULL,          -- created | approved | rejected
+    note        TEXT    NOT NULL DEFAULT ''
+);
+"""
+
+
+class Store:
+    def __init__(self, path: str = ":memory:"):
+        self._lock = threading.Lock()
+        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript(SCHEMA)
+
+    def add_incident(self, incident: Incident, diagnosis: Diagnosis, source: str) -> int:
+        # Nothing to approve for a false alarm: it is closed straight away.
+        status = "closed" if diagnosis.action.kind == "none" else "open"
+        with self._lock, self.db:
+            cur = self.db.execute(
+                "INSERT INTO incidents (created_at, alert_name, service, source, status, diagnosis) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (time.time(), incident.alert.name, incident.alert.service, source, status,
+                 json.dumps(asdict(diagnosis))))
+            iid = cur.lastrowid
+            self.db.execute("INSERT INTO audit (incident_id, at, actor, action, note) VALUES (?, ?, ?, ?, ?)",
+                            (iid, time.time(), "opspilot-agent", "created",
+                             f"verdict {diagnosis.verdict}, confidence {diagnosis.confidence:.0%}"))
+        return iid
+
+    def _row(self, r: sqlite3.Row) -> dict:
+        d = dict(r)
+        d["diagnosis"] = json.loads(d["diagnosis"])
+        return d
+
+    def list(self) -> list[dict]:
+        rows = self.db.execute("SELECT * FROM incidents ORDER BY id DESC").fetchall()
+        return [self._row(r) for r in rows]
+
+    def get(self, iid: int) -> dict | None:
+        r = self.db.execute("SELECT * FROM incidents WHERE id = ?", (iid,)).fetchone()
+        return self._row(r) if r else None
+
+    def audit(self, iid: int) -> list[dict]:
+        rows = self.db.execute("SELECT * FROM audit WHERE incident_id = ? ORDER BY id", (iid,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def decide(self, iid: int, actor: str, approve: bool, note: str = "") -> dict:
+        """Record a human decision. Only open incidents can be decided, and only once."""
+        new = "approved" if approve else "rejected"
+        with self._lock, self.db:
+            cur = self.db.execute("UPDATE incidents SET status = ? WHERE id = ? AND status = 'open'", (new, iid))
+            if cur.rowcount != 1:
+                raise ValueError("incident is not open")
+            self.db.execute("INSERT INTO audit (incident_id, at, actor, action, note) VALUES (?, ?, ?, ?, ?)",
+                            (iid, time.time(), actor, new, note))
+        return self.get(iid)
