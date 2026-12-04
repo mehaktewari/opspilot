@@ -17,6 +17,25 @@
   </dl>
 </section>
 
+<section class="card ai">
+  <h2>AI explanation {% if explanation %}<span class="conf">{{ explanation.provider }} &middot; {{ explanation.at | when }}</span>{% endif %}</h2>
+  {% if explanation and explanation.ok %}
+    <p class="ai-text">{{ explanation.text }}</p>
+    <p class="sub">Written by an AI from the evidence below and checked: no commits, numbers or actions that are not in the evidence. The decision above is OpsPilot's rule-based diagnosis, not the AI's.</p>
+  {% elif explanation %}
+    <p>The AI's answer was <b>not shown</b> because it failed a check:</p>
+    <ul class="reasons">{% for i in explanation.issues %}<li>{{ i }}</li>{% endfor %}</ul>
+  {% elif not ai.label %}
+    <p class="sub">{{ ai.error or "Off. To turn it on, set LLM_PROVIDER and its API key in the .env file (see .env.example), then restart the dashboard." }}</p>
+  {% endif %}
+  {% if ai.label %}
+  <form method="post" action="/incidents/{{ inc.id }}/explain">
+    <button class="explain">{{ "Explain again" if explanation else "Explain with AI" }}</button>
+    <span class="sub">uses {{ ai.label }}</span>
+  </form>
+  {% endif %}
+</section>
+
 <section class="card">
   <h2>Evidence</h2>
   <ul class="evidence">

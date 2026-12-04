@@ -7,6 +7,7 @@ API:    GET  /api/incidents, GET /api/incidents/{id}
         POST /api/incidents/{id}/decision  {"approver": "...", "approve": true, "note": ""}
         POST /api/incidents/{id}/execute   {"requested_by": "..."}
         POST /api/alertmanager             Alertmanager webhook: firing alerts become incidents
+        POST /api/incidents/{id}/explain   ask the configured AI to explain the diagnosis
 
 Approving records the decision. Running the fix is a separate, explicit step, and it only
 happens when policies/execute.rego allows it (see app/executor.py). Every attempt is audited.
@@ -26,6 +27,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from opspilot_agent import envfile, explain as ai, llm
 from opspilot_agent.analyzer import diagnose
 from opspilot_agent.scenario import load as load_scenario, parse as parse_scenario
 
@@ -49,10 +51,17 @@ VERDICT_LABEL = {
 
 
 def create_app(store: Store | None = None, scenarios_dir: Path | None = None, seed: bool | None = None,
-               settings: Settings | None = None, alert_settings: AlertSettings | None = None) -> FastAPI:
+               settings: Settings | None = None, alert_settings: AlertSettings | None = None,
+               llm_config: "llm.LLMConfig | None | str" = "env") -> FastAPI:
     store = store or Store(os.environ.get("DASHBOARD_DB", "opspilot-dashboard.db"))
     settings = settings or Settings.from_env()
     alert_settings = alert_settings or AlertSettings.from_env()
+    llm_error = None
+    if llm_config == "env":
+        try:
+            llm_config = llm.from_env()
+        except llm.LLMError as e:      # misconfigured: keep running, show why on the page
+            llm_config, llm_error = None, str(e)
     scenarios_dir = scenarios_dir or Path(os.environ.get("SCENARIOS_DIR", REPO / "agent" / "scenarios"))
     app = FastAPI(title="OpsPilot dashboard", docs_url="/api/docs", redoc_url=None)
     app.state.store = store
@@ -60,6 +69,7 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.globals["verdict_label"] = VERDICT_LABEL
+    templates.env.globals["ai"] = {"label": llm_config.label if llm_config else None, "error": llm_error}
     templates.env.filters["ago"] = _ago
     templates.env.filters["when"] = lambda t: time.strftime("%d %b %H:%M:%S", time.localtime(t))
 
@@ -137,7 +147,8 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
             safety = {"allow": decision.allow, "reasons": decision.reasons, "commit": data["commit"],
                       "repo": str(settings.repo) if settings.repo else None, "push": settings.push}
         return templates.TemplateResponse(request, "incident.html",
-                                          {"inc": inc, "audit": store.audit(iid), "safety": safety})
+                                          {"inc": inc, "audit": store.audit(iid), "safety": safety,
+                                           "explanation": store.explanation(iid)})
 
     @app.post("/incidents/{iid}/approve")
     def approve_form(iid: int, approver: str = Form(...), note: str = Form("")):
@@ -165,7 +176,7 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
 
     @app.get("/api/incidents/{iid}")
     def api_get(iid: int):
-        return {**get_or_404(iid), "audit": store.audit(iid)}
+        return {**get_or_404(iid), "audit": store.audit(iid), "explanation": store.explanation(iid)}
 
     @app.post("/api/incidents", status_code=201)
     async def api_create(request: Request):
@@ -185,6 +196,26 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
         body = await request.json()
         out = decide(iid, str(body.get("approver", "")), str(body.get("note", "")), bool(body.get("approve")))
         return {**out, "audit": store.audit(iid)}
+
+    def run_explain(iid: int) -> dict:
+        inc = get_or_404(iid)
+        if llm_config is None:
+            raise HTTPException(409, llm_error or "AI explanations are off: set LLM_PROVIDER and its key in .env")
+        last = store.explanation(iid)
+        if last and time.time() - last["at"] < 20:
+            raise HTTPException(429, "just explained; wait a few seconds")
+        e = ai.explain(inc["diagnosis"], inc["alert_name"], inc["service"], llm_config)
+        store.add_explanation(iid, e.provider, e.ok, e.text, e.issues)
+        return store.explanation(iid)
+
+    @app.post("/incidents/{iid}/explain")
+    def explain_form(iid: int):
+        run_explain(iid)
+        return RedirectResponse(f"/incidents/{iid}", status_code=303)
+
+    @app.post("/api/incidents/{iid}/explain")
+    async def api_explain(iid: int):
+        return await run_in_threadpool(run_explain, iid)
 
     @app.post("/api/alertmanager")
     async def alertmanager(request: Request):
@@ -244,4 +275,6 @@ def _ago(t: float) -> str:
     return "just now"
 
 
+# Keys and settings for your machine live in the git-ignored .env file at the repo root.
+envfile.load(REPO / ".env")
 app = create_app()

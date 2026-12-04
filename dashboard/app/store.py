@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS audit (
     incident_id INTEGER NOT NULL REFERENCES incidents(id),
     at          REAL    NOT NULL,
     actor       TEXT    NOT NULL,
-    action      TEXT    NOT NULL,          -- created | approved | rejected | blocked | failed | executed | resolved
+    action      TEXT    NOT NULL,          -- created | approved | rejected | blocked | failed | executed | resolved | explained | explanation_refused
     note        TEXT    NOT NULL DEFAULT ''
 );
 """
@@ -41,6 +41,12 @@ class Store:
         if "alert_key" not in cols:
             self.db.execute("ALTER TABLE incidents ADD COLUMN alert_key TEXT")
         self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS incidents_alert_key ON incidents(alert_key)")
+        # Added in Step 15: AI-written explanations (only shown when they passed the checks).
+        self.db.execute("""CREATE TABLE IF NOT EXISTS explanations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            incident_id INTEGER NOT NULL REFERENCES incidents(id),
+            at REAL NOT NULL, provider TEXT NOT NULL, ok INTEGER NOT NULL,
+            text TEXT NOT NULL, issues TEXT NOT NULL)""")
 
     def add_incident(self, incident: Incident, diagnosis: Diagnosis, source: str,
                      alert_key: str | None = None) -> int:
@@ -110,3 +116,20 @@ class Store:
     def by_alert_key(self, alert_key: str) -> dict | None:
         r = self.db.execute("SELECT * FROM incidents WHERE alert_key = ?", (alert_key,)).fetchone()
         return self._row(r) if r else None
+
+    def add_explanation(self, iid: int, provider: str, ok: bool, text: str, issues: list[str]) -> None:
+        with self._lock, self.db:
+            self.db.execute("INSERT INTO explanations (incident_id, at, provider, ok, text, issues) VALUES (?, ?, ?, ?, ?, ?)",
+                            (iid, time.time(), provider, int(ok), text, json.dumps(issues)))
+            self.db.execute("INSERT INTO audit (incident_id, at, actor, action, note) VALUES (?, ?, ?, ?, ?)",
+                            (iid, time.time(), "opspilot-llm", "explained" if ok else "explanation_refused",
+                             provider + ("" if ok else ": " + "; ".join(issues))[:400]))
+
+    def explanation(self, iid: int) -> dict | None:
+        """The latest attempt for this incident."""
+        r = self.db.execute("SELECT * FROM explanations WHERE incident_id = ? ORDER BY id DESC LIMIT 1", (iid,)).fetchone()
+        if not r:
+            return None
+        d = dict(r)
+        d["ok"], d["issues"] = bool(d["ok"]), json.loads(d["issues"])
+        return d

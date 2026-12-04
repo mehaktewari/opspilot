@@ -55,3 +55,7 @@ button { font:inherit; font-weight:600; padding:7px 18px; border:0; border-radiu
 .act.blocked, .act.failed, .act.rejected { color:var(--red); }
 .act.executed, .act.approved { color:var(--green); }
 .audit td:nth-child(-n+3) { white-space:nowrap; }
+.ai-text { white-space:pre-wrap; font-size:15px; margin:0 0 8px; }
+.ai { border-left:4px solid var(--blue); }
+.explain { background:var(--blue); }
+.act.explained { color:var(--blue); } .act.explanation_refused { color:var(--red); }
