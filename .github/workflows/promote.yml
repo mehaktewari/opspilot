@@ -1,0 +1,238 @@
+name: Promote
+
+# GitOps promotion: dev -> staging -> prod.
+#
+#   staging  automatic after "Release images" succeeds on main (or run it by hand).
+#            Gates: CI passed on that commit, both images are signed by our release workflow,
+#            the chart renders and validates with the new tag.
+#   prod     only by hand (Actions -> Promote -> Run workflow), and only a version whose commit
+#            was already deployed to staging. Runs in the "production" environment, so it waits
+#            for a required reviewer if you set one in Settings -> Environments.
+#
+# Promoting = committing the new image tag to values-<env>.yaml. Argo CD rolls it out from Git.
+on:
+  workflow_run:
+    workflows: ["Release images"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Where to deploy"
+        type: choice
+        options: [staging, prod]
+        default: staging
+      version:
+        description: "prod: release version, e.g. 1.1.0 (git tag v1.1.0)"
+        required: false
+      sha:
+        description: "staging: commit to deploy (empty = latest image built from main)"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promote
+  cancel-in-progress: false
+
+env:
+  CHART: deploy/helm/opspilot-app
+  OWNER: ${{ github.repository_owner }}
+
+jobs:
+  staging:
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+       && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')
+      || (github.event_name == 'workflow_dispatch' && inputs.environment == 'staging')
+    name: promote to staging
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      contents: write   # commit the new tag to values-staging.yaml
+      actions: read     # check the CI result for the commit
+      packages: read    # read image signatures from ghcr.io
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Which commit
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          sha="${RUN_SHA:-$INPUT_SHA}"
+          if [ -z "$sha" ]; then
+            sha=$(gh run list --workflow release.yml --branch main --event push --status success \
+                  --limit 1 --json headSha --jq '.[0].headSha')
+          fi
+          sha=$(git rev-parse --verify --quiet "${sha}^{commit}") || { echo "::error::unknown commit"; exit 1; }
+          git merge-base --is-ancestor "$sha" origin/main || { echo "::error::$sha is not on main"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tag=sha-${sha::7}" >> "$GITHUB_OUTPUT"
+          echo "Deploying $sha as sha-${sha::7}"
+
+      - name: "Gate: CI passed on this commit"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.pick.outputs.sha }}
+        run: |
+          for i in $(seq 1 40); do   # CI may still be running (e2e takes a few minutes)
+            read -r status conclusion < <(gh run list --workflow ci.yml --commit "$SHA" --event push \
+              --limit 1 --json status,conclusion --jq '.[0] | "\(.status) \(.conclusion)"')
+            echo "CI: ${status:-not found} ${conclusion}"
+            if [ "$status" = completed ]; then
+              [ "$conclusion" = success ] && exit 0
+              echo "::error::CI did not pass on $SHA ($conclusion)"; exit 1
+            fi
+            sleep 30
+          done
+          echo "::error::CI did not finish in 20 minutes"; exit 1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+
+      - name: "Gate: both images exist and are signed by our release workflow"
+        env:
+          TAG: ${{ steps.pick.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          for svc in inventory orders; do
+            cosign verify "ghcr.io/$OWNER/opspilot-$svc:$TAG" \
+              --certificate-identity-regexp "^https://github.com/$REPO/.github/workflows/release.yml@" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+            echo "signature ok: opspilot-$svc:$TAG"
+          done
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+
+      - name: Install kubeconform (checksum verified)
+        env:
+          V: "0.8.0"
+          SHA256: "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883"
+        run: |
+          curl -sSLO "https://github.com/yannh/kubeconform/releases/download/v$V/kubeconform-linux-amd64.tar.gz"
+          echo "$SHA256  kubeconform-linux-amd64.tar.gz" | sha256sum -c -
+          tar xzf kubeconform-linux-amd64.tar.gz kubeconform
+
+      - name: Set the tag and validate the chart
+        id: change
+        env:
+          TAG: ${{ steps.pick.outputs.tag }}
+        run: |
+          out=$(python3 scripts/promote.py set-tag "$CHART/values-staging.yaml" "$TAG")
+          echo "$out"
+          echo "changed=$([ "$out" = unchanged ] && echo false || echo true)" >> "$GITHUB_OUTPUT"
+          helm lint --strict "$CHART" -f "$CHART/values-staging.yaml"
+          helm template opspilot "$CHART" -n opspilot-staging -f "$CHART/values-staging.yaml" \
+            | ./kubeconform -strict -summary -kubernetes-version 1.37.0 -
+          rm -f kubeconform kubeconform-linux-amd64.tar.gz
+
+      - name: Commit (Argo CD deploys it from Git)
+        if: steps.change.outputs.changed == 'true'
+        env:
+          TAG: ${{ steps.pick.outputs.tag }}
+          SHA: ${{ steps.pick.outputs.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          bash scripts/commit-promotion.sh staging "$TAG" "Commit: $SHA" \
+            "Gates: CI passed, images signed, chart valid. $RUN_URL"
+
+  prod:
+    if: github.event_name == 'workflow_dispatch' && inputs.environment == 'prod'
+    name: promote to prod
+    runs-on: ubuntu-latest
+    environment: production   # add a required reviewer in Settings -> Environments for a second pair of eyes
+    permissions:
+      contents: write
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: "Gate: a released version that already ran in staging"
+        id: pick
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+            || { echo "::error::version must look like 1.2.3"; exit 1; }
+          sha=$(git rev-list -n 1 "refs/tags/v$VERSION" 2>/dev/null) \
+            || { echo "::error::git tag v$VERSION does not exist"; exit 1; }
+          python3 scripts/promote.py was-in-staging "$sha" \
+            || { echo "::error::v$VERSION ($sha) was never deployed to staging. Promote it to staging first."; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+
+      - name: "Gate: both release images are signed by our release workflow"
+        env:
+          VERSION: ${{ inputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          for svc in inventory orders; do
+            cosign verify "ghcr.io/$OWNER/opspilot-$svc:$VERSION" \
+              --certificate-identity-regexp "^https://github.com/$REPO/.github/workflows/release.yml@" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+            echo "signature ok: opspilot-$svc:$VERSION"
+          done
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+
+      - name: Install kubeconform (checksum verified)
+        env:
+          V: "0.8.0"
+          SHA256: "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883"
+        run: |
+          curl -sSLO "https://github.com/yannh/kubeconform/releases/download/v$V/kubeconform-linux-amd64.tar.gz"
+          echo "$SHA256  kubeconform-linux-amd64.tar.gz" | sha256sum -c -
+          tar xzf kubeconform-linux-amd64.tar.gz kubeconform
+
+      - name: Set the version and validate the chart
+        id: change
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          out=$(python3 scripts/promote.py set-tag "$CHART/values-prod.yaml" "$VERSION")
+          echo "$out"
+          echo "changed=$([ "$out" = unchanged ] && echo false || echo true)" >> "$GITHUB_OUTPUT"
+          helm lint --strict "$CHART" -f "$CHART/values-prod.yaml"
+          helm template opspilot "$CHART" -n opspilot-prod -f "$CHART/values-prod.yaml" \
+            | ./kubeconform -strict -summary -kubernetes-version 1.37.0 -
+          rm -f kubeconform kubeconform-linux-amd64.tar.gz
+
+      - name: Commit (Argo CD deploys it from Git)
+        if: steps.change.outputs.changed == 'true'
+        env:
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ steps.pick.outputs.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          bash scripts/commit-promotion.sh prod "$VERSION" "Commit: $SHA (tag v$VERSION)" \
+            "Gates: tested in staging, images signed, chart valid, approved for production. $RUN_URL"

@@ -189,6 +189,28 @@ jobs:
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
             deploy/argocd/
 
+  promotion:
+    name: promotion logic
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install pytest
+        run: pip install -r dashboard/requirements-dev.txt
+
+      - name: Test tag pinning and the "tested in staging" check
+        run: pytest -q scripts/tests
+
+      - name: Current tags
+        run: |
+          for env in staging prod; do
+            echo "$env: $(python scripts/promote.py current-tag deploy/helm/opspilot-app/values-$env.yaml)"
+          done
+
   monitoring-validate:
     name: validate monitoring
     runs-on: ubuntu-latest
