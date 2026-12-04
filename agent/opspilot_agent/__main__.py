@@ -3,7 +3,8 @@
   python -m opspilot_agent scenario scenarios/bad-deploy.json        # recorded incident
   python -m opspilot_agent live --alert-service orders \\
       --prometheus http://localhost:9090 --repo ..                    # real cluster + git
-Add --json for machine-readable output.
+Add --json for machine-readable output, --explain for an AI-written explanation
+(set LLM_PROVIDER and its API key first, see opspilot_agent/llm.py).
 """
 from __future__ import annotations
 
@@ -23,12 +24,29 @@ def _emit(incident: Incident, args) -> int:
         print(json.dumps(asdict(d), indent=2))
     else:
         print(render(incident, d))
+    if args.explain:
+        from . import envfile, explain, llm
+        envfile.load()
+        try:
+            cfg = llm.from_env()
+        except llm.LLMError as e:
+            print(f"\nAI explanation: {e}", file=sys.stderr)
+            return 1
+        if cfg is None:
+            print("\nAI explanation: LLM_PROVIDER is not set.", file=sys.stderr)
+            return 1
+        e = explain.explain(asdict(d), incident.alert.name, incident.alert.service, cfg)
+        if e.ok:
+            print(f"\n## AI explanation ({e.provider})\n\n{e.text}")
+        else:
+            print(f"\nAI explanation not shown ({e.provider}): " + "; ".join(e.issues), file=sys.stderr)
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="opspilot_agent", description="Diagnose an incident.")
     p.add_argument("--json", action="store_true", help="print the diagnosis as JSON")
+    p.add_argument("--explain", action="store_true", help="add an AI-written explanation (needs LLM_PROVIDER)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sc = sub.add_parser("scenario", help="diagnose a recorded incident file")
