@@ -14,7 +14,11 @@ def _series(points) -> list[tuple[float, float]]:
 
 
 def load(path: str | Path) -> tuple[Incident, dict]:
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    return parse(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def parse(data: dict) -> tuple[Incident, dict]:
+    """Build an Incident from already-decoded JSON (a scenario file, or an API request body)."""
     services = {
         name: ServiceSignals(_series(s.get("error_rate")), _series(s.get("request_rate")), _series(s.get("restarts")))
         for name, s in data["services"].items()
