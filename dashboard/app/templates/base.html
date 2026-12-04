@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}OpsPilot{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}">
+</head>
+<body>
+  <header>
+    <a class="brand" href="/">OpsPilot</a>
+    <span class="tag">AI DevOps teammate: it diagnoses, a human approves</span>
+    <a class="api" href="/api/docs">API</a>
+  </header>
+  <main>{% block content %}{% endblock %}</main>
+</body>
+</html>

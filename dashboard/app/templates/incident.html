@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}#{{ inc.id }} {{ inc.alert_name }} - OpsPilot{% endblock %}
+{% block content %}{% set d = inc.diagnosis %}
+<p><a href="/">&larr; all incidents</a></p>
+<h1>#{{ inc.id }} {{ inc.alert_name }} <span class="status {{ inc.status }}">{{ inc.status }}</span></h1>
+<p class="sub">Alert on <b>{{ inc.service }}</b> &middot; source {{ inc.source }} &middot; {{ inc.created_at | when }}</p>
+
+<section class="card">
+  <h2><span class="verdict {{ d.verdict }}">{{ verdict_label.get(d.verdict, d.verdict) }}</span>
+      <span class="conf">{{ (d.confidence * 100) | round | int }}% confident</span></h2>
+  <p class="summary">{{ d.summary }}</p>
+  <dl>
+    <dt>Root cause</dt><dd>{{ d.root_cause_service or "not identified" }}</dd>
+    <dt>Also affected</dt><dd>{{ d.collateral_services | join(", ") or "none" }}</dd>
+    <dt>Suspect commit</dt><dd>{% if d.suspect_commit %}<code>{{ d.suspect_commit }}</code>{% else %}none{% endif %}</dd>
+    <dt>Runbook</dt><dd><code>{{ d.runbook }}</code></dd>
+  </dl>
+</section>
+
+<section class="card">
+  <h2>Evidence</h2>
+  <ul class="evidence">
+  {% for e in d.evidence %}<li><span class="kind">{{ e.kind }}</span> {{ e.detail }}</li>{% endfor %}
+  </ul>
+</section>
+
+<section class="card action">
+  <h2>Proposed action</h2>
+  {% if d.action.kind == "git_revert" %}
+    <p>Revert commit <code>{{ d.action.target }}</code>. {{ d.action.reason[:1] | upper }}{{ d.action.reason[1:] }}</p>
+  {% elif d.action.kind == "investigate" %}
+    <p>Investigate <b>{{ d.action.target }}</b>. {{ d.action.reason[:1] | upper }}{{ d.action.reason[1:] }}</p>
+  {% else %}
+    <p>No action needed. {{ d.action.reason[:1] | upper }}{{ d.action.reason[1:] }}</p>
+  {% endif %}
+
+  {% if inc.status == "open" %}
+  <form method="post" class="decide">
+    <label>Your name <input name="approver" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9 ._@\-]*" autocomplete="name"></label>
+    <label>Note (optional) <input name="note" maxlength="500"></label>
+    <button formaction="/incidents/{{ inc.id }}/approve" class="approve">Approve</button>
+    <button formaction="/incidents/{{ inc.id }}/reject" class="reject">Reject</button>
+  </form>
+  <p class="sub">Approving records your decision. OpsPilot does not change anything yet.</p>
+  {% elif inc.status == "approved" and d.action.kind == "git_revert" %}
+  <p>Approved. To apply it by hand, run this in the repo:</p>
+  <pre>git revert --no-edit {{ d.action.target }} &amp;&amp; git push</pre>
+  <p class="sub">Argo CD will then sync the revert to the cluster.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Audit log</h2>
+  <table class="audit">
+  {% for a in audit %}
+    <tr><td class="sub">{{ a.at | when }}</td><td><b>{{ a.actor }}</b></td><td>{{ a.action }}</td><td>{{ a.note }}</td></tr>
+  {% endfor %}
+  </table>
+</section>
+{% endblock %}
