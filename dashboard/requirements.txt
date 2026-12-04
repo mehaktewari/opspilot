@@ -3,6 +3,9 @@ fastapi==0.165.0
 uvicorn[standard]==0.55.0
 jinja2==3.1.6
 python-multipart==0.0.34
+# Rego engine (Microsoft rego-cpp) used to evaluate policies/execute.rego in-process; CI also checks
+# the policy with the official OPA binary.
+regopy==1.5.2
 # Pinned: opentelemetry-api 1.46.0 changed get_logger() and breaks FastAPI 0.165 telemetry
 # (TypeError on every request). Remove once FastAPI supports 1.46+; CI will tell you.
 opentelemetry-api==1.45.3

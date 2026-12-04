@@ -1,0 +1,1020 @@
+{
+ "cases": [
+  {
+   "name": "good revert",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "deploy/helm/opspilot-app/values.yaml"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": true,
+   "deny": []
+  },
+  {
+   "name": "empty input",
+   "input": {},
+   "allow": false,
+   "deny": [
+    "a person must approve, not a machine",
+    "confidence missing is below 0.7",
+    "incident must be approved by a person first (status is missing)",
+    "no repository is configured for OpsPilot to change",
+    "only a bad deploy is fixed by reverting a commit",
+    "only a git revert can run automatically",
+    "the commit to revert is not the one the agent blamed"
+   ]
+  },
+  {
+   "name": "still open",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "open",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "deploy/helm/opspilot-app/values.yaml"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "incident must be approved by a person first (status is open)"
+   ]
+  },
+  {
+   "name": "already fixed",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "fixed",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "deploy/helm/opspilot-app/values.yaml"
+     ],
+     "already_reverted": true,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "incident must be approved by a person first (status is fixed)",
+    "the commit has already been reverted"
+   ]
+  },
+  {
+   "name": "not a bad deploy",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "dependency_failure",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "deploy/helm/opspilot-app/values.yaml"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "only a bad deploy is fixed by reverting a commit"
+   ]
+  },
+  {
+   "name": "low confidence",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.5,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "deploy/helm/opspilot-app/values.yaml"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "confidence 0.5 is below 0.7"
+   ]
+  },
+  {
+   "name": "wrong commit",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "def5678"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "deploy/helm/opspilot-app/values.yaml"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "the commit to revert is not the one the agent blamed"
+   ]
+  },
+  {
+   "name": "not a revert",
+   "input": {
+    "action": {
+     "kind": "scale",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "deploy/helm/opspilot-app/values.yaml"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "only a git revert can run automatically"
+   ]
+  },
+  {
+   "name": "machine approver",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "opspilot-agent"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "deploy/helm/opspilot-app/values.yaml"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "a person must approve, not a machine"
+   ]
+  },
+  {
+   "name": "blank approver",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "   "
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "deploy/helm/opspilot-app/values.yaml"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "a person must approve, not a machine"
+   ]
+  },
+  {
+   "name": "missing approver",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {},
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "deploy/helm/opspilot-app/values.yaml"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "a person must approve, not a machine"
+   ]
+  },
+  {
+   "name": "no repo",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": false
+    },
+    "commit": {
+     "exists": false,
+     "files": []
+    }
+   },
+   "allow": false,
+   "deny": [
+    "no repository is configured for OpsPilot to change"
+   ]
+  },
+  {
+   "name": "dirty repo on a branch",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": false,
+     "branch": "feature"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "deploy/helm/opspilot-app/values.yaml"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "the repository has uncommitted changes",
+    "the repository must be on main (it is on feature)"
+   ]
+  },
+  {
+   "name": "unknown commit",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": false,
+     "files": []
+    }
+   },
+   "allow": false,
+   "deny": [
+    "the commit does not exist in the repository"
+   ]
+  },
+  {
+   "name": "not in history",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": false,
+     "parents": 1,
+     "files": [
+      "deploy/helm/opspilot-app/values.yaml"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "the commit is not part of main's history"
+   ]
+  },
+  {
+   "name": "merge commit",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 2,
+     "files": [
+      "deploy/helm/opspilot-app/values.yaml"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "merge commits are not reverted automatically"
+   ]
+  },
+  {
+   "name": "no files",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "the commit changes no files"
+   ]
+  },
+  {
+   "name": "too many files",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "services/inventory/f0.py",
+      "services/inventory/f1.py",
+      "services/inventory/f2.py",
+      "services/inventory/f3.py",
+      "services/inventory/f4.py",
+      "services/inventory/f5.py",
+      "services/inventory/f6.py",
+      "services/inventory/f7.py",
+      "services/inventory/f8.py",
+      "services/inventory/f9.py",
+      "services/inventory/f10.py",
+      "services/inventory/f11.py",
+      "services/inventory/f12.py",
+      "services/inventory/f13.py",
+      "services/inventory/f14.py",
+      "services/inventory/f15.py",
+      "services/inventory/f16.py",
+      "services/inventory/f17.py",
+      "services/inventory/f18.py",
+      "services/inventory/f19.py",
+      "services/inventory/f20.py"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "the commit changes 21 files (limit 20)"
+   ]
+  },
+  {
+   "name": "too old",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "deploy/helm/opspilot-app/values.yaml"
+     ],
+     "already_reverted": false,
+     "age_hours": 100.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "the commit is too old to revert automatically (100.5 hours, limit 72)"
+   ]
+  },
+  {
+   "name": "missing age",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "deploy/helm/opspilot-app/values.yaml"
+     ],
+     "already_reverted": false
+    }
+   },
+   "allow": false,
+   "deny": [
+    "the commit is too old to revert automatically (missing hours, limit 72)"
+   ]
+  },
+  {
+   "name": "protected and outside files",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      ".github/workflows/ci.yml",
+      "README.md",
+      "services/orders/app.py"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "touches a file outside services/ and deploy/helm/: README.md",
+    "touches a protected file: .github/workflows/ci.yml"
+   ]
+  },
+  {
+   "name": "the policy itself",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "policies/execute.rego"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "touches a protected file: policies/execute.rego"
+   ]
+  },
+  {
+   "name": "secret-looking file",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "services/orders/Secrets.yaml"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "touches a protected file: services/orders/Secrets.yaml"
+   ]
+  },
+  {
+   "name": "quote in a name",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "fe\"at\\ure"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "deploy/helm/opspilot-app/values.yaml"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "the repository must be on main (it is on fe\"at\\ure)"
+   ]
+  },
+  {
+   "name": "service code change",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "services/inventory/app.py",
+      "deploy/helm/opspilot-app/values.yaml"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": true,
+   "deny": []
+  },
+  {
+   "name": "private key file",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "services/orders/tls.key"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "touches a protected file: services/orders/tls.key"
+   ]
+  },
+  {
+   "name": "argo cd config",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "deploy/argocd/opspilot-dev.yaml"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "touches a protected file: deploy/argocd/opspilot-dev.yaml"
+   ]
+  },
+  {
+   "name": "agent code",
+   "input": {
+    "action": {
+     "kind": "git_revert",
+     "target": "abc1234"
+    },
+    "incident": {
+     "status": "approved",
+     "verdict": "bad_deploy",
+     "confidence": 0.9,
+     "suspect_commit": "abc1234"
+    },
+    "approval": {
+     "actor": "Mehak Tewari"
+    },
+    "repo": {
+     "configured": true,
+     "clean": true,
+     "branch": "main"
+    },
+    "commit": {
+     "exists": true,
+     "in_history": true,
+     "parents": 1,
+     "files": [
+      "agent/opspilot_agent/analyzer.py"
+     ],
+     "already_reverted": false,
+     "age_hours": 0.5
+    }
+   },
+   "allow": false,
+   "deny": [
+    "touches a protected file: agent/opspilot_agent/analyzer.py"
+   ]
+  }
+ ]
+}
