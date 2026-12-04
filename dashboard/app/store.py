@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS audit (
     incident_id INTEGER NOT NULL REFERENCES incidents(id),
     at          REAL    NOT NULL,
     actor       TEXT    NOT NULL,
-    action      TEXT    NOT NULL,          -- created | approved | rejected | blocked | failed | executed
+    action      TEXT    NOT NULL,          -- created | approved | rejected | blocked | failed | executed | resolved
     note        TEXT    NOT NULL DEFAULT ''
 );
 """
@@ -36,16 +36,22 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        # Added in Step 14: the Alertmanager alert an incident came from (NULL for others).
+        cols = {r["name"] for r in self.db.execute("PRAGMA table_info(incidents)")}
+        if "alert_key" not in cols:
+            self.db.execute("ALTER TABLE incidents ADD COLUMN alert_key TEXT")
+        self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS incidents_alert_key ON incidents(alert_key)")
 
-    def add_incident(self, incident: Incident, diagnosis: Diagnosis, source: str) -> int:
+    def add_incident(self, incident: Incident, diagnosis: Diagnosis, source: str,
+                     alert_key: str | None = None) -> int:
         # Nothing to approve for a false alarm: it is closed straight away.
         status = "closed" if diagnosis.action.kind == "none" else "open"
         with self._lock, self.db:
             cur = self.db.execute(
-                "INSERT INTO incidents (created_at, alert_name, service, source, status, diagnosis) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO incidents (created_at, alert_name, service, source, status, diagnosis, alert_key) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (time.time(), incident.alert.name, incident.alert.service, source, status,
-                 json.dumps(asdict(diagnosis))))
+                 json.dumps(asdict(diagnosis)), alert_key))
             iid = cur.lastrowid
             self.db.execute("INSERT INTO audit (incident_id, at, actor, action, note) VALUES (?, ?, ?, ?, ?)",
                             (iid, time.time(), "opspilot-agent", "created",
@@ -100,3 +106,7 @@ class Store:
             self.db.execute("INSERT INTO audit (incident_id, at, actor, action, note) VALUES (?, ?, ?, ?, ?)",
                             (iid, time.time(), actor, "executed", note))
         return self.get(iid)
+
+    def by_alert_key(self, alert_key: str) -> dict | None:
+        r = self.db.execute("SELECT * FROM incidents WHERE alert_key = ?", (alert_key,)).fetchone()
+        return self._row(r) if r else None

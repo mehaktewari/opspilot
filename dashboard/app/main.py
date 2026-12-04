@@ -6,17 +6,18 @@ API:    GET  /api/incidents, GET /api/incidents/{id}
         POST /api/incidents            {"scenario": "bad-deploy"}  or a full incident JSON
         POST /api/incidents/{id}/decision  {"approver": "...", "approve": true, "note": ""}
         POST /api/incidents/{id}/execute   {"requested_by": "..."}
+        POST /api/alertmanager             Alertmanager webhook: firing alerts become incidents
 
 Approving records the decision. Running the fix is a separate, explicit step, and it only
 happens when policies/execute.rego allows it (see app/executor.py). Every attempt is audited.
 """
 from __future__ import annotations
 
-import json
+import hmac
 import os
+import sqlite3
 import re
 import time
-from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import FastAPI, Form, HTTPException, Request
@@ -28,7 +29,8 @@ from fastapi.templating import Jinja2Templates
 from opspilot_agent.analyzer import diagnose
 from opspilot_agent.scenario import load as load_scenario, parse as parse_scenario
 
-from . import executor
+from . import alerts, executor
+from .alerts import AlertSettings
 from .executor import Settings
 from .store import Store
 
@@ -47,9 +49,10 @@ VERDICT_LABEL = {
 
 
 def create_app(store: Store | None = None, scenarios_dir: Path | None = None, seed: bool | None = None,
-               settings: Settings | None = None) -> FastAPI:
+               settings: Settings | None = None, alert_settings: AlertSettings | None = None) -> FastAPI:
     store = store or Store(os.environ.get("DASHBOARD_DB", "opspilot-dashboard.db"))
     settings = settings or Settings.from_env()
+    alert_settings = alert_settings or AlertSettings.from_env()
     scenarios_dir = scenarios_dir or Path(os.environ.get("SCENARIOS_DIR", REPO / "agent" / "scenarios"))
     app = FastAPI(title="OpsPilot dashboard", docs_url="/api/docs", redoc_url=None)
     app.state.store = store
@@ -182,6 +185,41 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
         body = await request.json()
         out = decide(iid, str(body.get("approver", "")), str(body.get("note", "")), bool(body.get("approve")))
         return {**out, "audit": store.audit(iid)}
+
+    @app.post("/api/alertmanager")
+    async def alertmanager(request: Request):
+        if alert_settings.token:
+            sent = request.headers.get("authorization", "")
+            if not hmac.compare_digest(sent.encode(), f"Bearer {alert_settings.token}".encode()):
+                raise HTTPException(401, "missing or wrong bearer token")
+        try:
+            items = alerts.parse(await request.json())
+        except (ValueError, alerts.BadPayload) as e:
+            raise HTTPException(400, str(e))
+        return await run_in_threadpool(handle_alerts, items)
+
+    def handle_alerts(items: list[dict]) -> dict:
+        out = {"created": [], "duplicates": 0, "resolved": 0, "ignored": 0}
+        for a in items:
+            k, service = alerts.key(a), alerts.service_of(a)
+            existing = store.by_alert_key(k)
+            if a["status"] == "resolved":
+                if existing and not any(x["action"] == "resolved" for x in store.audit(existing["id"])):
+                    store.record(existing["id"], "alertmanager", "resolved", "the alert stopped firing")
+                    out["resolved"] += 1
+                continue
+            if existing:
+                out["duplicates"] += 1
+                continue
+            if not service:
+                out["ignored"] += 1
+                continue
+            incident, diagnosis = alerts.build(a, alert_settings)
+            try:
+                out["created"].append(store.add_incident(incident, diagnosis, "alertmanager", alert_key=k))
+            except sqlite3.IntegrityError:   # the same alert arrived twice at the same moment
+                out["duplicates"] += 1
+        return out
 
     @app.post("/api/incidents/{iid}/execute")
     async def api_execute(iid: int, request: Request):
