@@ -237,6 +237,74 @@ jobs:
           promtool check rules "$work/rules.yml"
           promtool test rules "$work/alerts-test.yml"
 
+      - name: Install amtool (checksum verified)
+        env:
+          V: "0.35.1"
+          SHA: "626bb9ae4486e14044705a6d6a0394f2ad8e3bf40df918f18f15b3d3775aa069"
+        run: |
+          f="alertmanager-$V.linux-amd64.tar.gz"
+          curl -sSLO "https://github.com/prometheus/alertmanager/releases/download/v$V/$f"
+          echo "$SHA  $f" | sha256sum -c -
+          tar xzf "$f" "alertmanager-$V.linux-amd64/amtool"
+          sudo mv "alertmanager-$V.linux-amd64/amtool" /usr/local/bin/
+
+      - name: Check Alertmanager config and test where alerts go
+        run: |
+          am="$RUNNER_TEMP/alertmanager.yml"
+          python3 -c "import yaml,sys; v=yaml.safe_load(open('deploy/monitoring/prometheus-values.yaml')); yaml.safe_dump(v['alertmanager']['config'], open(sys.argv[1],'w'), sort_keys=False)" "$am"
+          amtool check-config "$am"
+          fails=0
+          while IFS='|' read -r receiver labels; do
+            receiver=$(echo "$receiver" | xargs); [ -z "$receiver" ] && continue
+            case "$receiver" in \#*) continue;; esac
+            # shellcheck disable=SC2086  # labels are intentionally split into arguments
+            if amtool config routes test --config.file="$am" --verify.receivers="$receiver" $labels > /dev/null; then
+              echo "ok   $receiver <- $labels"
+            else
+              echo "FAIL expected $receiver for: $labels"; fails=$((fails+1))
+            fi
+          done < deploy/monitoring/tests/alert-routes.txt
+          exit "$fails"
+
+      - name: Check the Alloy pipeline syntax
+        run: |
+          mkdir -p "$RUNNER_TEMP/alloy"
+          python3 -c "import yaml,sys; v=yaml.safe_load(open('deploy/monitoring/alloy-values.yaml')); open(sys.argv[1],'w').write(v['alloy']['configMap']['content'])" "$RUNNER_TEMP/alloy/config.alloy"
+          docker run --rm -v "$RUNNER_TEMP/alloy:/c:ro" grafana/alloy:v1.22.0 fmt /c/config.alloy > /dev/null
+          echo "config.alloy parses"
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+
+      - name: Install kubeconform (checksum verified)
+        env:
+          V: "0.8.0"
+          SHA: "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883"
+        run: |
+          curl -sSLO "https://github.com/yannh/kubeconform/releases/download/v$V/kubeconform-linux-amd64.tar.gz"
+          echo "$SHA  kubeconform-linux-amd64.tar.gz" | sha256sum -c -
+          tar xzf kubeconform-linux-amd64.tar.gz kubeconform
+
+      - name: Render every monitoring chart with our values (same versions as Argo CD)
+        run: |
+          render() {  # name repo chart version values
+            echo "::group::$1 ($3 $4)"
+            helm template "$1" "$3" --repo "$2" --version "$4" -n monitoring -f "deploy/monitoring/$5" \
+              | ./kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.37.0 -
+            echo "::endgroup::"
+          }
+          render prometheus https://prometheus-community.github.io/helm-charts prometheus 31.0.0 prometheus-values.yaml
+          render grafana    https://grafana-community.github.io/helm-charts   grafana    14.6.1 grafana-values.yaml
+          render loki       https://grafana-community.github.io/helm-charts   loki       21.6.5 loki-values.yaml
+          render alloy      https://grafana.github.io/helm-charts             alloy      1.16.0 alloy-values.yaml
+          # The versions above must match deploy/argocd/*.yaml
+          for v in "prometheus 31.0.0" "grafana 14.6.1" "loki 21.6.5" "alloy 1.16.0"; do
+            set -- $v
+            grep -A2 "chart: $1\$" deploy/argocd/*.yaml | grep -q "targetRevision: $2" \
+              || { echo "::error::deploy/argocd has a different version for $1"; exit 1; }
+          done
+
       - name: Validate Grafana dashboard JSON
         run: |
           python3 -c "
