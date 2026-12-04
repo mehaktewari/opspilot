@@ -96,6 +96,7 @@ kubectl --context kind-opspilot -n argocd port-forward svc/argocd-server 8080:44
 ```bash
 cd services/inventory && pip install -r requirements.txt -r requirements-dev.txt && pytest -q
 cd ../orders && pip install -r requirements.txt -r requirements-dev.txt && pytest -q
+cd ../.. && pip install ./agent -r dashboard/requirements.txt -r dashboard/requirements-dev.txt && (cd dashboard && pytest -q)
 ```
 
 ## CI
@@ -106,8 +107,9 @@ Every push and pull request runs `.github/workflows/ci.yml`:
 2. **docker-build**: builds each image and checks `/healthz` responds
 3. **k8s-validate**: `helm lint --strict`, then renders the chart for dev, staging and prod and validates each against Kubernetes 1.37 schemas (kubeconform)
 4. **e2e-kind**: creates a real kind cluster, installs the chart with Helm and runs a smoke test
-5. **agent**: 24 tests incl. recorded incidents and an end-to-end run against a temp git repo + fake Prometheus
-6. **monitoring-validate**: `promtool check rules` + `promtool test rules` (alert unit tests) and dashboard JSON check
+5. **agent**: 26 tests incl. recorded incidents and an end-to-end run against a temp git repo + fake Prometheus
+6. **dashboard**: 26 tests (approve/reject, audit log, input checks), then starts the app and loads every scenario
+7. **monitoring-validate**: `promtool check rules` + `promtool test rules` (alert unit tests) and dashboard JSON check
 
 ## Monitoring
 
@@ -161,6 +163,25 @@ commits with a reason, and proposes `git revert` (which Argo CD then rolls out).
 It runs without a cluster against recorded incidents, and against real Prometheus + git when one is up.
 See [agent/README.md](agent/README.md).
 
+## Dashboard (approve a fix)
+
+`dashboard/` is a small web app (FastAPI, SQLite, plain HTML) on top of the agent. It lists incidents
+with the verdict, root cause and confidence; the detail page shows the evidence and the proposed fix with
+**Approve** and **Reject** buttons. Every decision is stored in an audit log: who, when and why.
+A decision can only be made once, and false alarms are closed automatically.
+
+Approving only records the decision. After approval the page shows the exact `git revert` to run;
+making OpsPilot run it itself, behind policy checks, is the next step on the roadmap.
+
+```bash
+python -m pip install -e ./agent -r dashboard/requirements.txt
+SEED_SCENARIOS=1 python -m uvicorn --app-dir dashboard app.main:app --port 8080
+# open http://localhost:8080  (API docs: /api/docs)
+```
+
+`SEED_SCENARIOS=1` loads the recorded incidents from `agent/scenarios` on first start.
+New incidents can be posted to `POST /api/incidents` (`{"scenario": "bad-deploy"}` or a full incident JSON).
+
 ## Container images
 
 `.github/workflows/release.yml` builds and publishes each service to GitHub Container Registry:
@@ -207,6 +228,6 @@ Findings are uploaded as SARIF to the repo's **Security → Code scanning** tab.
 - [ ] Logs (Loki) and alert routing (Alertmanager)
 - [x] Incident agent: root cause vs side effects, suspect commit, proposed revert (rule-based, tested)
 - [ ] LLM-written explanations on top of the agent's evidence
-- [ ] Dashboard + approval flow
+- [x] Dashboard + approval flow with audit log
 - [ ] Guarded write actions (rollback/scale) with OPA
 - [ ] RAG over runbooks, AI red-team tests in CI
