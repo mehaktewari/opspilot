@@ -72,6 +72,25 @@ jobs:
             echo "::endgroup::"
           done
 
+  policy:
+    name: policy (OPA)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: open-policy-agent/setup-opa@b2b258e089860efaadaaf71bf6e3aecb4a3eeff1 # v2.4.0
+        with:
+          version: 1.23.0
+
+      - name: Check the policy compiles (strict)
+        run: opa check --strict policies/
+
+      - name: Run the policy's unit tests
+        run: opa test -v policies/
+
+      - name: Same answers as the cases file (official OPA)
+        run: python3 policies/check_cases.py opa
+
   dashboard:
     name: dashboard (py${{ matrix.python }})
     runs-on: ubuntu-latest
@@ -91,9 +110,12 @@ jobs:
       - name: Install the agent and the dashboard
         run: pip install ./agent -r dashboard/requirements.txt -r dashboard/requirements-dev.txt
 
-      - name: Run dashboard tests (pages, approve/reject, audit log, input checks)
+      - name: Run dashboard tests (pages, approvals, policy, executor on real git repos)
         working-directory: dashboard
         run: pytest -q
+
+      - name: Same answers as the cases file (regopy, the engine the dashboard uses)
+        run: python policies/check_cases.py regopy
 
       - name: Start it and load every scenario
         run: |
