@@ -132,9 +132,9 @@ Every push and pull request runs `.github/workflows/ci.yml`:
 2. **docker-build**: builds each image and checks `/healthz` responds
 3. **k8s-validate**: `helm lint --strict`, then renders the chart for dev, staging and prod and validates each against Kubernetes 1.37 schemas (kubeconform)
 4. **e2e-kind**: creates a real kind cluster, installs the chart with Helm and runs a smoke test
-5. **agent**: 26 tests incl. recorded incidents and an end-to-end run against a temp git repo + fake Prometheus
+5. **agent**: 59 tests incl. the AI providers (against a fake server), the answer checks, recorded incidents and an end-to-end run against a temp git repo + fake Prometheus
 6. **policy**: `opa check --strict`, `opa test`, and 28 shared cases with the official OPA binary
-7. **dashboard**: 132 tests (approvals, Alertmanager webhook, policy, the executor on real git repos), the same 28 policy cases with regopy, then starts the app and loads every scenario
+7. **dashboard**: 139 tests (approvals, Alertmanager webhook, AI explanations, policy, the executor on real git repos), the same 28 policy cases with regopy, then starts the app and loads every scenario
 8. **promotion logic**: tests for tag pinning and the "was it tested in staging" check
 9. **monitoring-validate**: alert rules (`promtool check` + unit tests), Alertmanager config and routing tests (`amtool`), Alloy syntax, every monitoring chart rendered with our values and validated, dashboard JSON check
 
@@ -258,6 +258,28 @@ python dashboard/demo_sandbox.py ../opspilot-sandbox --dashboard http://localhos
 
 The recorded scenarios (commit `a1b2c3d`) are blocked on purpose: that commit does not exist in any repo.
 
+### AI explanations (optional)
+
+On an incident page, **Explain with AI** asks an AI model to describe the diagnosis in plain English.
+The rule-based agent still makes every decision; the AI only writes, and only from the evidence:
+
+- the evidence goes in as quoted data, so commit messages or alert text cannot give it instructions;
+- every answer is checked before it is shown: a commit ID or percentage that is not in the evidence,
+  a claim that something was already fixed, or a missing root cause means it is **not shown**
+  (the reason is, and the attempt is in the audit log);
+- with no provider configured everything works as before.
+
+Providers: **Gemini** (has a free tier), **Claude**, **OpenAI**, **Ollama** (local, no key) or **fake**
+(for demos and tests). Pick one in `.env`, which git ignores:
+
+```bash
+cp .env.example .env        # then set LLM_PROVIDER=gemini and GEMINI_API_KEY=...
+cd agent && python -m opspilot_agent --explain scenario scenarios/bad-deploy.json
+```
+
+Tests never call a real AI: providers are tested against a local fake server, and the checks
+against hand-written good and bad answers.
+
 ## Container images
 
 `.github/workflows/release.yml` builds and publishes each service to GitHub Container Registry:
@@ -303,7 +325,7 @@ Findings are uploaded as SARIF to the repo's **Security → Code scanning** tab.
 - [x] Prometheus + Grafana via Argo CD, dashboard, alert rules with unit tests
 - [x] Alert routing (Alertmanager -> OpsPilot webhook) and logs (Loki + Alloy)
 - [x] Incident agent: root cause vs side effects, suspect commit, proposed revert (rule-based, tested)
-- [ ] LLM-written explanations on top of the agent's evidence
+- [x] AI-written explanations on top of the agent's evidence (Gemini, Claude, OpenAI or Ollama), checked before they are shown
 - [x] Dashboard + approval flow with audit log
 - [x] Guarded write actions: approved reverts run only when an OPA policy allows them
 - [ ] RAG over runbooks, AI red-team tests in CI
