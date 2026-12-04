@@ -1,0 +1,9 @@
+# Which Alertmanager receiver gets which alert. CI checks every line with:
+#   amtool config routes test --verify.receivers=<receiver> <labels...>
+# receiver | labels
+opspilot | alertname=OpsPilotHighErrorRate severity=critical namespace=opspilot app_kubernetes_io_name=inventory
+opspilot | alertname=OpsPilotTargetDown severity=critical namespace=opspilot app_kubernetes_io_name=orders
+opspilot | alertname=OpsPilotHighErrorRate severity=critical namespace=opspilot-staging app_kubernetes_io_name=orders
+null     | alertname=OpsPilotHighLatency severity=warning namespace=opspilot app_kubernetes_io_name=inventory
+null     | alertname=OpsPilotHighErrorRate severity=critical namespace=monitoring app_kubernetes_io_name=grafana
+null     | alertname=Watchdog severity=none

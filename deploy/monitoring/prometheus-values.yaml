@@ -1,9 +1,57 @@
 # Prometheus for OpsPilot, sized for a laptop (chart: prometheus-community/prometheus).
 # Deployed by Argo CD from deploy/argocd/monitoring.yaml.
 
-# Not needed yet; each one is another pod. Alertmanager comes back when the AI agent needs alerts routed.
+# Alertmanager groups alerts and sends the critical ones to OpsPilot's dashboard (POST /api/alertmanager),
+# where each one becomes an incident the agent diagnoses. Warnings stay in Alertmanager's own UI.
+# Routing is unit-tested in CI: deploy/monitoring/tests/alert-routes.txt
 alertmanager:
-  enabled: false
+  enabled: true
+  persistence:
+    enabled: false              # silences live in the pod; fine for local
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 96Mi
+  configmapReload:
+    resources:
+      requests:
+        cpu: 5m
+        memory: 16Mi
+      limits:
+        memory: 32Mi
+  config:
+    global:
+      resolve_timeout: 5m
+    templates: []
+    route:
+      receiver: "null"
+      group_by: [alertname, namespace, app_kubernetes_io_name]
+      group_wait: 30s           # collect related alerts before sending
+      group_interval: 5m
+      repeat_interval: 4h
+      routes:
+        - receiver: opspilot
+          matchers:
+            - severity="critical"
+            - namespace=~"opspilot.*"
+    inhibit_rules:
+      # A service that is down also has errors and slow requests: only report it once.
+      - source_matchers: [alertname="OpsPilotTargetDown"]
+        target_matchers: [alertname=~"OpsPilotHighErrorRate|OpsPilotHighLatency"]
+        equal: [namespace, app_kubernetes_io_name]
+    receivers:
+      - name: "null"            # no notification (add Slack or e-mail here later)
+      - name: opspilot
+        webhook_configs:
+          # The dashboard runs on the laptop, outside the kind cluster: Docker Desktop's
+          # host.docker.internal reaches it. In a real cluster, use the dashboard's Service URL
+          # and set ALERTMANAGER_TOKEN on both sides (http_config.authorization).
+          - url: http://host.docker.internal:8080/api/alertmanager
+            send_resolved: true
+            max_alerts: 20
+            timeout: 10s
 kube-state-metrics:
   enabled: false
 prometheus-node-exporter:
