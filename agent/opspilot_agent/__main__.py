@@ -10,12 +10,10 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-import time
 from dataclasses import asdict
-from pathlib import Path
 
 from .analyzer import diagnose
-from .models import Alert, Incident
+from .models import Incident
 from .report import render
 
 
@@ -49,17 +47,9 @@ def main(argv: list[str] | None = None) -> int:
         incident, _ = load(args.path)
         return _emit(incident, args)
 
-    from .sources import GitDeploySource, PrometheusSource
-    from .topology import load_dependencies
-    end = time.time()
-    start = end - args.minutes * 60
-    repo = Path(args.repo)
-    incident = Incident(
-        alert=Alert(args.alert_name, args.alert_service, end),
-        services=PrometheusSource(args.prometheus).signals(start, end),
-        deploys=GitDeploySource(repo).deploys(start - 900, end),
-        dependencies=load_dependencies(repo / "deploy/helm/opspilot-app/values.yaml"),
-    )
+    from .live import build_incident
+    incident = build_incident(args.alert_service, args.prometheus, args.repo,
+                              alert_name=args.alert_name, minutes=args.minutes)
     if not incident.services:
         print("Prometheus returned no OpsPilot metrics for that window.", file=sys.stderr)
         return 2
