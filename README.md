@@ -108,8 +108,9 @@ Every push and pull request runs `.github/workflows/ci.yml`:
 3. **k8s-validate**: `helm lint --strict`, then renders the chart for dev, staging and prod and validates each against Kubernetes 1.37 schemas (kubeconform)
 4. **e2e-kind**: creates a real kind cluster, installs the chart with Helm and runs a smoke test
 5. **agent**: 26 tests incl. recorded incidents and an end-to-end run against a temp git repo + fake Prometheus
-6. **dashboard**: 26 tests (approve/reject, audit log, input checks), then starts the app and loads every scenario
-7. **monitoring-validate**: `promtool check rules` + `promtool test rules` (alert unit tests) and dashboard JSON check
+6. **policy**: `opa check --strict`, `opa test`, and 28 shared cases with the official OPA binary
+7. **dashboard**: 116 tests (approvals, policy, the executor on real git repos), the same 28 policy cases with regopy, then starts the app and loads every scenario
+8. **monitoring-validate**: `promtool check rules` + `promtool test rules` (alert unit tests) and dashboard JSON check
 
 ## Monitoring
 
@@ -170,8 +171,7 @@ with the verdict, root cause and confidence; the detail page shows the evidence 
 **Approve** and **Reject** buttons. Every decision is stored in an audit log: who, when and why.
 A decision can only be made once, and false alarms are closed automatically.
 
-Approving only records the decision. After approval the page shows the exact `git revert` to run;
-making OpsPilot run it itself, behind policy checks, is the next step on the roadmap.
+Approving only records the decision. Running the fix is a separate button, see below.
 
 ```bash
 python -m pip install -e ./agent -r dashboard/requirements.txt
@@ -181,6 +181,24 @@ SEED_SCENARIOS=1 python -m uvicorn --app-dir dashboard app.main:app --port 8080
 
 `SEED_SCENARIOS=1` loads the recorded incidents from `agent/scenarios` on first start.
 New incidents can be posted to `POST /api/incidents` (`{"scenario": "bad-deploy"}` or a full incident JSON).
+
+### Running the fix, behind a policy
+
+After approval, the page shows a **Safety check**: OpsPilot reads the blamed commit from git and asks
+an OPA policy ([policies/execute.rego](policies/README.md)) whether it may revert it. Only if every check
+passes is there a **Run the revert** button, and the policy is checked again when it is pressed.
+Blocked, failed and successful runs all go into the audit log.
+
+The repo OpsPilot may change is set with `OPSPILOT_REPO`. It commits the revert locally; it only
+pushes when `OPSPILOT_PUSH=1`. Try it safely on a throwaway repo with a real bad commit:
+
+```bash
+OPSPILOT_REPO=../opspilot-sandbox SEED_SCENARIOS=1 python -m uvicorn --app-dir dashboard app.main:app --port 8080
+# in a second terminal:
+python dashboard/demo_sandbox.py ../opspilot-sandbox --dashboard http://localhost:8080
+```
+
+The recorded scenarios (commit `a1b2c3d`) are blocked on purpose: that commit does not exist in any repo.
 
 ## Container images
 
@@ -229,5 +247,5 @@ Findings are uploaded as SARIF to the repo's **Security → Code scanning** tab.
 - [x] Incident agent: root cause vs side effects, suspect commit, proposed revert (rule-based, tested)
 - [ ] LLM-written explanations on top of the agent's evidence
 - [x] Dashboard + approval flow with audit log
-- [ ] Guarded write actions (rollback/scale) with OPA
+- [x] Guarded write actions: approved reverts run only when an OPA policy allows them
 - [ ] RAG over runbooks, AI red-team tests in CI
