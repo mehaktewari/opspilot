@@ -134,15 +134,15 @@ Every push and pull request runs `.github/workflows/ci.yml`:
 4. **e2e-kind**: creates a real kind cluster, installs the chart with Helm and runs a smoke test
 5. **agent**: 26 tests incl. recorded incidents and an end-to-end run against a temp git repo + fake Prometheus
 6. **policy**: `opa check --strict`, `opa test`, and 28 shared cases with the official OPA binary
-7. **dashboard**: 116 tests (approvals, policy, the executor on real git repos), the same 28 policy cases with regopy, then starts the app and loads every scenario
+7. **dashboard**: 132 tests (approvals, Alertmanager webhook, policy, the executor on real git repos), the same 28 policy cases with regopy, then starts the app and loads every scenario
 8. **promotion logic**: tests for tag pinning and the "was it tested in staging" check
-9. **monitoring-validate**: `promtool check rules` + `promtool test rules` (alert unit tests) and dashboard JSON check
+9. **monitoring-validate**: alert rules (`promtool check` + unit tests), Alertmanager config and routing tests (`amtool`), Alloy syntax, every monitoring chart rendered with our values and validated, dashboard JSON check
 
 ## Monitoring
 
 Prometheus and Grafana run in the `monitoring` namespace, installed by Argo CD from the upstream
 charts with our values files (`deploy/monitoring/`). Sized for a laptop: no node-exporter,
-kube-state-metrics, pushgateway or Alertmanager yet, 2 days of retention, and memory limits.
+kube-state-metrics or pushgateway, 2 days of retention, and memory limits.
 
 ```bash
 bash scripts/monitoring-up.sh      # after cluster-up.sh + argocd-up.sh
@@ -175,6 +175,38 @@ Runbooks live in `docs/runbooks/`.
 
 This is the incident OpsPilot's agent diagnoses (see below): find the bad commit,
 tell inventory (cause) apart from orders (collateral), and propose the revert.
+
+### Alerts become incidents (Alertmanager -> OpsPilot)
+
+Alertmanager groups alerts and routes them (`alertmanager.config` in `prometheus-values.yaml`):
+
+- **critical** alerts from `opspilot*` namespaces go to the dashboard's webhook, `POST /api/alertmanager`;
+- everything else stays in Alertmanager (add Slack or e-mail there later);
+- if a pod is down, its error-rate and latency alerts are muted (one problem, one alert).
+
+The dashboard turns each firing alert into an incident and lets the agent diagnose it live
+(`PROMETHEUS_URL` + git history, the same path as `python -m opspilot_agent live`). The same alert
+never creates two incidents, and when it resolves, that goes into the audit log. Without
+`PROMETHEUS_URL` the alert is still recorded, marked as not diagnosed, instead of guessing.
+Set `ALERTMANAGER_TOKEN` to require a bearer token. Routing is unit-tested in CI with
+`amtool` (`deploy/monitoring/tests/alert-routes.txt`).
+
+Try the webhook on the laptop, no cluster needed:
+
+```bash
+python dashboard/send_test_alert.py              # creates an incident from a test alert
+python dashboard/send_test_alert.py --resolve    # marks it resolved in the audit log
+```
+
+### Logs (Loki + Alloy)
+
+Alloy reads every pod's logs through the Kubernetes API and sends them to Loki; Grafana has a Loki
+data source and an **error logs** panel under the metrics. It is optional on the laptop (~300 MB):
+
+```bash
+bash scripts/logging-up.sh         # after monitoring-up.sh
+# Grafana -> Explore -> Loki -> {namespace="opspilot"} |= "error"
+```
 
 ## Incident agent
 
@@ -269,7 +301,7 @@ Findings are uploaded as SARIF to the repo's **Security → Code scanning** tab.
 - [x] Signed images on GHCR (cosign keyless, SBOM, SLSA provenance)
 - [x] Promotion: staging automatically after CI + signature checks, prod by hand and only what ran in staging
 - [x] Prometheus + Grafana via Argo CD, dashboard, alert rules with unit tests
-- [ ] Logs (Loki) and alert routing (Alertmanager)
+- [x] Alert routing (Alertmanager -> OpsPilot webhook) and logs (Loki + Alloy)
 - [x] Incident agent: root cause vs side effects, suspect commit, proposed revert (rule-based, tested)
 - [ ] LLM-written explanations on top of the agent's evidence
 - [x] Dashboard + approval flow with audit log
