@@ -1,6 +1,6 @@
 # The agent itself is installed from the repo: pip install ./agent -r dashboard/requirements.txt
 fastapi==0.165.0
-uvicorn[standard]==0.54.0
+uvicorn[standard]==0.55.0
 jinja2==3.1.6
 python-multipart==0.0.34
 # Pinned: opentelemetry-api 1.46.0 changed get_logger() and breaks FastAPI 0.165 telemetry
