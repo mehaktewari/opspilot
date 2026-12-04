@@ -72,6 +72,38 @@ jobs:
             echo "::endgroup::"
           done
 
+  dashboard:
+    name: dashboard (py${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: dashboard/requirements*.txt
+
+      - name: Install the agent and the dashboard
+        run: pip install ./agent -r dashboard/requirements.txt -r dashboard/requirements-dev.txt
+
+      - name: Run dashboard tests (pages, approve/reject, audit log, input checks)
+        working-directory: dashboard
+        run: pytest -q
+
+      - name: Start it and load every scenario
+        run: |
+          SEED_SCENARIOS=1 DASHBOARD_DB=/tmp/ci.db python -m uvicorn --app-dir dashboard app.main:app --port 8080 &
+          curl -sf --retry 15 --retry-delay 1 --retry-all-errors http://localhost:8080/healthz
+          n=$(curl -sf http://localhost:8080/api/incidents | python -c "import json,sys; print(len(json.load(sys.stdin)))")
+          echo "incidents loaded: $n"
+          test "$n" -eq "$(ls agent/scenarios/*.json | wc -l)"
+          curl -sf http://localhost:8080/ | grep -q "Bad deploy"
+
   docker-build:
     name: docker build (${{ matrix.service }})
     needs: test
