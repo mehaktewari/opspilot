@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS incidents (
     alert_name  TEXT    NOT NULL,
     service     TEXT    NOT NULL,
     source      TEXT    NOT NULL,          -- e.g. "scenario:bad-deploy" or "live"
-    status      TEXT    NOT NULL,          -- open | approved | rejected | closed
+    status      TEXT    NOT NULL,          -- open | approved | rejected | closed | fixed
     diagnosis   TEXT    NOT NULL           -- JSON of the agent's Diagnosis
 );
 CREATE TABLE IF NOT EXISTS audit (
@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS audit (
     incident_id INTEGER NOT NULL REFERENCES incidents(id),
     at          REAL    NOT NULL,
     actor       TEXT    NOT NULL,
-    action      TEXT    NOT NULL,          -- created | approved | rejected
+    action      TEXT    NOT NULL,          -- created | approved | rejected | blocked | failed | executed
     note        TEXT    NOT NULL DEFAULT ''
 );
 """
@@ -78,4 +78,25 @@ class Store:
                 raise ValueError("incident is not open")
             self.db.execute("INSERT INTO audit (incident_id, at, actor, action, note) VALUES (?, ?, ?, ?, ?)",
                             (iid, time.time(), actor, new, note))
+        return self.get(iid)
+
+    def approver(self, iid: int) -> str | None:
+        """The person who approved this incident, from the audit log."""
+        r = self.db.execute("SELECT actor FROM audit WHERE incident_id = ? AND action = 'approved' "
+                            "ORDER BY id DESC LIMIT 1", (iid,)).fetchone()
+        return r["actor"] if r else None
+
+    def record(self, iid: int, actor: str, action: str, note: str = "") -> None:
+        with self._lock, self.db:
+            self.db.execute("INSERT INTO audit (incident_id, at, actor, action, note) VALUES (?, ?, ?, ?, ?)",
+                            (iid, time.time(), actor, action, note))
+
+    def mark_fixed(self, iid: int, actor: str, note: str) -> dict:
+        """approved -> fixed, once. The audit entry is written in the same transaction."""
+        with self._lock, self.db:
+            cur = self.db.execute("UPDATE incidents SET status = 'fixed' WHERE id = ? AND status = 'approved'", (iid,))
+            if cur.rowcount != 1:
+                raise ValueError("incident is not approved")
+            self.db.execute("INSERT INTO audit (incident_id, at, actor, action, note) VALUES (?, ?, ?, ?, ?)",
+                            (iid, time.time(), actor, "executed", note))
         return self.get(iid)

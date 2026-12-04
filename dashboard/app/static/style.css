@@ -46,3 +46,12 @@ table { width:100%; border-collapse:collapse; }
 button { font:inherit; font-weight:600; padding:7px 18px; border:0; border-radius:6px; color:#fff; cursor:pointer; }
 .approve { background:var(--green); } .reject { background:var(--red); }
 .empty { background:var(--card); border:1px dashed var(--line); padding:24px; border-radius:8px; text-align:center; }
+.status.fixed { color:var(--blue); }
+.ok { color:var(--green); font-weight:600; }
+.safety.allow { border-left:4px solid var(--green); }
+.safety.deny { border-left:4px solid var(--red); }
+.reasons { margin:4px 0 12px; padding-left:18px; color:var(--red); }
+.act { font-weight:600; }
+.act.blocked, .act.failed, .act.rejected { color:var(--red); }
+.act.executed, .act.approved { color:var(--green); }
+.audit td:nth-child(-n+3) { white-space:nowrap; }

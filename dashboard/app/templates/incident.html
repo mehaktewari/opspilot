@@ -41,19 +41,46 @@
     <button formaction="/incidents/{{ inc.id }}/approve" class="approve">Approve</button>
     <button formaction="/incidents/{{ inc.id }}/reject" class="reject">Reject</button>
   </form>
-  <p class="sub">Approving records your decision. OpsPilot does not change anything yet.</p>
-  {% elif inc.status == "approved" and d.action.kind == "git_revert" %}
-  <p>Approved. To apply it by hand, run this in the repo:</p>
-  <pre>git revert --no-edit {{ d.action.target }} &amp;&amp; git push</pre>
-  <p class="sub">Argo CD will then sync the revert to the cluster.</p>
+  <p class="sub">Approving records your decision. Running the fix is a separate step, checked by policy.</p>
+  {% elif inc.status == "fixed" %}
+  <p class="ok">Fixed: OpsPilot reverted <code>{{ d.action.target }}</code>. The audit log below has the new commit.</p>
   {% endif %}
 </section>
+
+{% if safety %}
+<section class="card safety {{ 'allow' if safety.allow else 'deny' }}">
+  <h2>Safety check <span class="conf">policies/execute.rego (OPA)</span></h2>
+  {% if safety.allow %}
+    <p class="ok">The policy allows this revert.</p>
+  {% else %}
+    <p>The policy blocks this revert:</p>
+    <ul class="reasons">{% for r in safety.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
+  {% endif %}
+  <dl>
+    <dt>Repository</dt><dd>{% if safety.repo %}<code>{{ safety.repo }}</code>{% else %}not set (start the dashboard with <code>OPSPILOT_REPO=path</code>){% endif %}</dd>
+    {% if safety.commit.exists %}
+    <dt>Commit</dt><dd><code>{{ safety.commit.sha[:12] }}</code> {{ safety.commit.subject }}</dd>
+    <dt>Files</dt><dd>{% for f in safety.commit.files %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</dd>
+    {% endif %}
+    <dt>After the revert</dt><dd>{{ "git push" if safety.push else "commit locally only (no push)" }}</dd>
+  </dl>
+  {% if safety.allow %}
+  <form method="post" action="/incidents/{{ inc.id }}/execute" class="decide">
+    <label>Your name <input name="requested_by" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9 ._@\-]*" autocomplete="name"></label>
+    <button class="approve">Run the revert</button>
+  </form>
+  <p class="sub">The policy is checked again at the moment you press the button.</p>
+  {% else %}
+  <p class="sub">To apply it by hand instead: <code>git revert --no-edit {{ d.action.target }} &amp;&amp; git push</code></p>
+  {% endif %}
+</section>
+{% endif %}
 
 <section class="card">
   <h2>Audit log</h2>
   <table class="audit">
   {% for a in audit %}
-    <tr><td class="sub">{{ a.at | when }}</td><td><b>{{ a.actor }}</b></td><td>{{ a.action }}</td><td>{{ a.note }}</td></tr>
+    <tr><td class="sub">{{ a.at | when }}</td><td><b>{{ a.actor }}</b></td><td><span class="act {{ a.action }}">{{ a.action }}</span></td><td>{{ a.note }}</td></tr>
   {% endfor %}
   </table>
 </section>

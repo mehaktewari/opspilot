@@ -4,15 +4,18 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.executor import Settings
 from app.main import create_app
 from app.store import Store
 
 SCENARIOS = Path(__file__).resolve().parents[2] / "agent" / "scenarios"
+POLICY = Path(__file__).resolve().parents[2] / "policies" / "execute.rego"
+NO_REPO = Settings(None, False, POLICY)
 
 
 @pytest.fixture
 def client():
-    app = create_app(Store(":memory:"), SCENARIOS, seed=False)
+    app = create_app(Store(":memory:"), SCENARIOS, seed=False, settings=NO_REPO)
     with TestClient(app) as c:
         yield c
 
@@ -127,8 +130,8 @@ def test_bad_incident_json_is_400(client):
 
 def test_seeding_loads_every_scenario_once():
     store = Store(":memory:")
-    create_app(store, SCENARIOS, seed=True)
-    create_app(store, SCENARIOS, seed=True)   # a restart must not duplicate them
+    create_app(store, SCENARIOS, seed=True, settings=NO_REPO)
+    create_app(store, SCENARIOS, seed=True, settings=NO_REPO)   # a restart must not duplicate them
     assert len(store.list()) == len(list(SCENARIOS.glob("*.json")))
 
 

@@ -5,8 +5,10 @@ Pages:  /                      incidents list
 API:    GET  /api/incidents, GET /api/incidents/{id}
         POST /api/incidents            {"scenario": "bad-deploy"}  or a full incident JSON
         POST /api/incidents/{id}/decision  {"approver": "...", "approve": true, "note": ""}
+        POST /api/incidents/{id}/execute   {"requested_by": "..."}
 
-Approving only RECORDS the decision (who, when, why). Executing the fix comes in a later step.
+Approving records the decision. Running the fix is a separate, explicit step, and it only
+happens when policies/execute.rego allows it (see app/executor.py). Every attempt is audited.
 """
 from __future__ import annotations
 
@@ -18,13 +20,16 @@ from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from opspilot_agent.analyzer import diagnose
 from opspilot_agent.scenario import load as load_scenario, parse as parse_scenario
 
+from . import executor
+from .executor import Settings
 from .store import Store
 
 HERE = Path(__file__).resolve().parent
@@ -41,11 +46,14 @@ VERDICT_LABEL = {
 }
 
 
-def create_app(store: Store | None = None, scenarios_dir: Path | None = None, seed: bool | None = None) -> FastAPI:
+def create_app(store: Store | None = None, scenarios_dir: Path | None = None, seed: bool | None = None,
+               settings: Settings | None = None) -> FastAPI:
     store = store or Store(os.environ.get("DASHBOARD_DB", "opspilot-dashboard.db"))
+    settings = settings or Settings.from_env()
     scenarios_dir = scenarios_dir or Path(os.environ.get("SCENARIOS_DIR", REPO / "agent" / "scenarios"))
     app = FastAPI(title="OpsPilot dashboard", docs_url="/api/docs", redoc_url=None)
     app.state.store = store
+    app.state.settings = settings
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.globals["verdict_label"] = VERDICT_LABEL
@@ -88,17 +96,45 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
         except ValueError:
             raise HTTPException(409, "this incident is not open (already decided, or nothing to approve)")
 
+    def execute(iid: int, requested_by: str) -> tuple[int, dict]:
+        inc = get_or_404(iid)
+        requested_by, _ = validate(requested_by, "")
+        out = executor.run(inc, store.approver(iid), requested_by, settings)
+        who = f"requested by {requested_by}"
+        if out.ran:
+            note = f"{who}: reverted {inc['diagnosis']['action']['target']} as {out.revert_commit}"
+            if out.pushed:
+                note += " and pushed"
+            note = "; ".join([note, *out.notes])
+            try:
+                store.mark_fixed(iid, "opspilot-executor", note)
+            except ValueError:
+                store.record(iid, "opspilot-executor", "failed", f"{note}; but the incident was no longer approved")
+                return 409, _result(out, store.get(iid))
+            return 200, _result(out, store.get(iid))
+        if not out.decision.allow:
+            store.record(iid, "opspilot-executor", "blocked", f"{who}: " + "; ".join(out.decision.reasons))
+            return 403, _result(out, store.get(iid))
+        store.record(iid, "opspilot-executor", "failed", f"{who}: " + "; ".join(out.notes))
+        return 500, _result(out, store.get(iid))
+
     # ---------- pages ----------
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):
         incidents = store.list()
-        counts = {s: sum(1 for i in incidents if i["status"] == s) for s in ("open", "approved", "rejected", "closed")}
+        counts = {s: sum(1 for i in incidents if i["status"] == s) for s in ("open", "approved", "fixed", "rejected", "closed")}
         return templates.TemplateResponse(request, "index.html", {"incidents": incidents, "counts": counts})
 
     @app.get("/incidents/{iid}", response_class=HTMLResponse)
     def incident_page(request: Request, iid: int):
+        inc = get_or_404(iid)
+        safety = None
+        if inc["status"] == "approved" and inc["diagnosis"]["action"]["kind"] == "git_revert":
+            decision, data = executor.check(inc, store.approver(iid), settings)
+            safety = {"allow": decision.allow, "reasons": decision.reasons, "commit": data["commit"],
+                      "repo": str(settings.repo) if settings.repo else None, "push": settings.push}
         return templates.TemplateResponse(request, "incident.html",
-                                          {"inc": get_or_404(iid), "audit": store.audit(iid)})
+                                          {"inc": inc, "audit": store.audit(iid), "safety": safety})
 
     @app.post("/incidents/{iid}/approve")
     def approve_form(iid: int, approver: str = Form(...), note: str = Form("")):
@@ -108,6 +144,11 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
     @app.post("/incidents/{iid}/reject")
     def reject_form(iid: int, approver: str = Form(...), note: str = Form("")):
         decide(iid, approver, note, False)
+        return RedirectResponse(f"/incidents/{iid}", status_code=303)
+
+    @app.post("/incidents/{iid}/execute")
+    def execute_form(iid: int, requested_by: str = Form(...)):
+        execute(iid, requested_by)
         return RedirectResponse(f"/incidents/{iid}", status_code=303)
 
     # ---------- API ----------
@@ -142,7 +183,19 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
         out = decide(iid, str(body.get("approver", "")), str(body.get("note", "")), bool(body.get("approve")))
         return {**out, "audit": store.audit(iid)}
 
+    @app.post("/api/incidents/{iid}/execute")
+    async def api_execute(iid: int, request: Request):
+        body = await request.json()
+        code, result = await run_in_threadpool(execute, iid, str(body.get("requested_by", "")))
+        return JSONResponse(result, status_code=code)
+
     return app
+
+
+def _result(out: executor.Outcome, inc: dict) -> dict:
+    return {"ran": out.ran, "allow": out.decision.allow, "reasons": out.decision.reasons,
+            "revert_commit": out.revert_commit, "pushed": out.pushed, "notes": out.notes,
+            "status": inc["status"]}
 
 
 def _ago(t: float) -> str:
