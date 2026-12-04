@@ -1,0 +1,49 @@
+# Loki: stores logs, one process, sized for a laptop (chart: grafana-community/loki).
+# Deployed by Argo CD from deploy/argocd/logging.yaml. Logs are collected by Alloy (alloy-values.yaml).
+# Based on the chart's own CI values (ci/default-monolithic-filesystem-values.yaml).
+deploymentMode: Monolithic
+
+loki:
+  auth_enabled: false           # one tenant; nothing outside the cluster can reach it
+  commonConfig:
+    replication_factor: 1
+  storage:
+    type: filesystem
+  schemaConfig:
+    configs:
+      - from: "2026-01-01"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index:
+          prefix: index_
+          period: 24h
+
+singleBinary:
+  replicas: 1
+  persistence:
+    enabled: false              # logs live in the pod; fine for local, lost on restart
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 384Mi
+
+# Monolithic mode: no separate read/write/backend pods, no caches, no gateway, no test pods.
+read:
+  replicas: 0
+write:
+  replicas: 0
+backend:
+  replicas: 0
+gateway:
+  enabled: false
+chunksCache:
+  enabled: false
+resultsCache:
+  enabled: false
+lokiCanary:
+  enabled: false
+test:
+  enabled: false

@@ -34,6 +34,12 @@ datasources:
         access: proxy
         isDefault: true
         editable: false
+      - name: Loki
+        uid: loki
+        type: loki
+        url: http://loki.monitoring.svc:3100   # from deploy/argocd/logging.yaml
+        access: proxy
+        editable: false
 
 dashboardProviders:
   dashboardproviders.yaml:
@@ -468,6 +474,26 @@ dashboards:
                   "tooltip": {
                     "mode": "multi"
                   }
+                }
+              },
+              {
+                "type": "logs",
+                "title": "Error logs from OpsPilot services (Loki)",
+                "description": "Needs Loki + Alloy (scripts/logging-up.sh). Lines that mention an error, exception or traceback.",
+                "gridPos": { "h": 10, "w": 24, "x": 0, "y": 21 },
+                "datasource": { "type": "loki", "uid": "loki" },
+                "targets": [
+                  {
+                    "refId": "A",
+                    "datasource": { "type": "loki", "uid": "loki" },
+                    "expr": "{namespace=~\"opspilot.*\"} |~ \"(?i)error|exception|traceback\""
+                  }
+                ],
+                "options": {
+                  "showTime": true,
+                  "wrapLogMessage": true,
+                  "sortOrder": "Descending",
+                  "enableLogDetails": true
                 }
               }
             ]

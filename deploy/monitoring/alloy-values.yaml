@@ -1,0 +1,64 @@
+# Alloy: reads pod logs through the Kubernetes API and ships them to Loki (chart: grafana/alloy).
+# Deployed by Argo CD from deploy/argocd/logging.yaml. One replica is enough: it does not need
+# access to the node's disk, so no hostPath mounts.
+controller:
+  type: deployment
+  replicas: 1
+
+alloy:
+  enableReporting: false
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 192Mi
+  configMap:
+    create: true
+    # Checked in CI with `alloy fmt`. Passed through Helm `tpl`, so never use double curly braces here.
+    content: |
+      discovery.kubernetes "pods" {
+        role = "pod"
+      }
+
+      // Keep only our namespaces, and label each line with where it came from.
+      discovery.relabel "pods" {
+        targets = discovery.kubernetes.pods.targets
+
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          regex         = "opspilot.*|monitoring|argocd"
+          action        = "keep"
+        }
+
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          target_label  = "namespace"
+        }
+
+        rule {
+          source_labels = ["__meta_kubernetes_pod_name"]
+          target_label  = "pod"
+        }
+
+        rule {
+          source_labels = ["__meta_kubernetes_pod_container_name"]
+          target_label  = "container"
+        }
+
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+          target_label  = "app"
+        }
+      }
+
+      loki.source.kubernetes "pods" {
+        targets    = discovery.relabel.pods.output
+        forward_to = [loki.write.default.receiver]
+      }
+
+      loki.write "default" {
+        endpoint {
+          url = "http://loki.monitoring.svc:3100/loki/api/v1/push"
+        }
+      }
