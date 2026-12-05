@@ -5,7 +5,7 @@
 
 An AI DevOps teammate: it watches a running system, finds which service and which commit broke it, explains the incident in plain English, and prepares a fix (a Git revert) that a person approves and a policy checks before anything changes.
 
-> Status: the 16-step roadmap is complete, plus a web app with accounts and roles.
+> Status: the 16-step roadmap is complete, plus a web app with accounts and roles, and Slack approvals.
 > Every step is a small, tested commit; see the roadmap at the end.
 
 ## Sample app
@@ -329,6 +329,16 @@ cosign verify ghcr.io/mehaktewari/opspilot-inventory:main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
+### Slack approvals
+
+New incidents are posted to a Slack channel with the diagnosis and **Approve** / **Reject** buttons;
+once approved, **Run the fix** appears. A press counts as the OpsPilot account that Slack user linked
+(with a one-time code from the **Account** page), so roles, the audit log and the OPA policy apply
+exactly as on the web, and the message updates for everyone. Socket Mode needs nothing public, so it
+works on a laptop. Setup takes about 5 minutes with a free workspace: [docs/slack.md](docs/slack.md).
+
+![Account page with a Slack link code](docs/screenshots/slack-link.png)
+
 ## Security
 
 `.github/workflows/security.yml` runs on every push, every PR, and weekly:
@@ -359,3 +369,4 @@ Findings are uploaded as SARIF to the repo's **Security → Code scanning** tab.
 - [x] Dashboard + approval flow with audit log
 - [x] Guarded write actions: approved reverts run only when an OPA policy allows them
 - [x] RAG over runbooks, AI red-team tests in CI
+- [x] Slack approvals: Approve / Reject / Run the fix buttons, linked accounts, Socket Mode or signed HTTP

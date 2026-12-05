@@ -1,0 +1,26 @@
+# Slack app for OpsPilot. In Slack: https://api.slack.com/apps -> Create New App -> From a manifest
+# -> pick your workspace -> paste this file. See docs/slack.md for the remaining 3 steps.
+#
+# Permissions: only chat:write (post, update, and "only visible to you" replies in channels the bot
+# was invited to). Socket Mode means OpsPilot connects out to Slack: nothing needs to be public.
+display_information:
+  name: OpsPilot
+  description: Incidents with the root cause, and Approve / Reject buttons.
+  background_color: "#14213d"
+features:
+  bot_user:
+    display_name: OpsPilot
+    always_online: false
+oauth_config:
+  scopes:
+    bot:
+      - chat:write
+settings:
+  interactivity:
+    is_enabled: true
+    # HTTP mode instead of Socket Mode: set socket_mode_enabled to false and uncomment this,
+    # with the public HTTPS address of your OpsPilot:
+    # request_url: https://opspilot.example.com/api/slack/actions
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false
