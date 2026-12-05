@@ -133,6 +133,8 @@ jobs:
           curl -sf http://localhost:8080/ | grep -q "OpsPilot finds the commit"
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/app)" = 303
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/api/incidents)" = 401
+          # Slack is off without its settings: the button endpoint does not exist
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8080/api/slack/actions)" = 404
 
   docker-build:
     name: docker build (${{ matrix.service }})
