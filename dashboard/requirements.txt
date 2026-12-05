@@ -9,3 +9,5 @@ regopy==1.5.2
 # Pinned: opentelemetry-api 1.46.0 changed get_logger() and breaks FastAPI 0.165 telemetry
 # (TypeError on every request). Remove once FastAPI supports 1.46+; CI will tell you.
 opentelemetry-api==1.45.3
+# Slack Socket Mode (Step 18): buttons work over an outgoing connection, nothing has to be public.
+slack_sdk==3.49.0

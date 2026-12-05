@@ -61,6 +61,17 @@ class Store:
         # Added in Step 16: the runbook sections the AI was given.
         if "sources" not in {r["name"] for r in self.db.execute("PRAGMA table_info(explanations)")}:
             self.db.execute("ALTER TABLE explanations ADD COLUMN sources TEXT NOT NULL DEFAULT '[]'")
+        # Added in Step 18: Slack. Which Slack account ("<team>:<user>") belongs to which person,
+        # single-use link codes (stored hashed), and where each incident's Slack message is.
+        if "slack_id" not in {r["name"] for r in self.db.execute("PRAGMA table_info(users)")}:
+            self.db.execute("ALTER TABLE users ADD COLUMN slack_id TEXT")
+        self.db.executescript("""
+            CREATE UNIQUE INDEX IF NOT EXISTS users_slack_id ON users(slack_id);
+            CREATE TABLE IF NOT EXISTS slack_codes (
+                code_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires_at REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS slack_messages (
+                incident_id INTEGER PRIMARY KEY REFERENCES incidents(id), channel TEXT NOT NULL, ts TEXT NOT NULL);
+        """)
 
     def add_incident(self, incident: Incident, diagnosis: Diagnosis, source: str,
                      alert_key: str | None = None) -> int:
@@ -167,7 +178,7 @@ class Store:
         return self.user(cur.lastrowid)
 
     def user(self, uid: int) -> dict | None:
-        r = self.db.execute("SELECT id, username, display_name, role, created_at, last_login_at FROM users WHERE id = ?",
+        r = self.db.execute("SELECT id, username, display_name, role, created_at, last_login_at, slack_id FROM users WHERE id = ?",
                             (uid,)).fetchone()
         return dict(r) if r else None
 
@@ -177,7 +188,7 @@ class Store:
 
     def users(self) -> list[dict]:
         return [dict(r) for r in self.db.execute(
-            "SELECT id, username, display_name, role, created_at, last_login_at FROM users ORDER BY id")]
+            "SELECT id, username, display_name, role, created_at, last_login_at, slack_id FROM users ORDER BY id")]
 
     def set_role(self, uid: int, role: str) -> dict:
         """Change a role. Refuses to remove the last admin."""
@@ -219,6 +230,53 @@ class Store:
     def delete_user_sessions(self, uid: int) -> None:
         with self._lock, self.db:
             self.db.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
+
+    # ---------- Slack (Step 18) ----------
+    def user_by_name(self, username: str) -> dict | None:
+        r = self.db.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
+        return self.user(r["id"]) if r else None
+
+    def user_by_slack(self, key: str) -> dict | None:
+        r = self.db.execute("SELECT id FROM users WHERE slack_id = ?", (key,)).fetchone()
+        return self.user(r["id"]) if r else None
+
+    def new_slack_code(self, uid: int, code_hash: str, ttl: float) -> None:
+        """One code per person at a time: a new one replaces the old."""
+        now = time.time()
+        with self._lock, self.db:
+            self.db.execute("DELETE FROM slack_codes WHERE user_id = ? OR expires_at < ?", (uid, now))
+            self.db.execute("INSERT INTO slack_codes VALUES (?, ?, ?)", (code_hash, uid, now + ttl))
+
+    def use_slack_code(self, code_hash: str) -> int | None:
+        """The user the code belongs to, or None. A code works once, and only until it expires."""
+        with self._lock, self.db:
+            r = self.db.execute("SELECT user_id, expires_at FROM slack_codes WHERE code_hash = ?", (code_hash,)).fetchone()
+            if not r:
+                return None
+            self.db.execute("DELETE FROM slack_codes WHERE code_hash = ?", (code_hash,))
+        return r["user_id"] if r["expires_at"] >= time.time() else None
+
+    def link_slack(self, uid: int, key: str) -> dict:
+        """Tie a Slack account to this person. ValueError if that Slack account belongs to someone else."""
+        with self._lock, self.db:
+            other = self.db.execute("SELECT id FROM users WHERE slack_id = ? AND id != ?", (key, uid)).fetchone()
+            if other:
+                raise ValueError("this Slack account is linked to another user")
+            self.db.execute("UPDATE users SET slack_id = ? WHERE id = ?", (key, uid))
+        return self.user(uid)
+
+    def unlink_slack(self, uid: int) -> None:
+        with self._lock, self.db:
+            self.db.execute("UPDATE users SET slack_id = NULL WHERE id = ?", (uid,))
+            self.db.execute("DELETE FROM slack_codes WHERE user_id = ?", (uid,))
+
+    def slack_message(self, iid: int) -> dict | None:
+        r = self.db.execute("SELECT channel, ts FROM slack_messages WHERE incident_id = ?", (iid,)).fetchone()
+        return dict(r) if r else None
+
+    def set_slack_message(self, iid: int, channel: str, ts: str) -> None:
+        with self._lock, self.db:
+            self.db.execute("INSERT OR REPLACE INTO slack_messages VALUES (?, ?, ?)", (iid, channel, ts))
 
     def recent_audit(self, limit: int = 10) -> list[dict]:
         return [dict(r) for r in self.db.execute(
