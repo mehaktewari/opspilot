@@ -47,6 +47,17 @@ class Store:
             incident_id INTEGER NOT NULL REFERENCES incidents(id),
             at REAL NOT NULL, provider TEXT NOT NULL, ok INTEGER NOT NULL,
             text TEXT NOT NULL, issues TEXT NOT NULL)""")
+        # Added in Step 17: accounts and sessions (auth.py).
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE,
+                display_name TEXT NOT NULL, password_hash TEXT NOT NULL,
+                role TEXT NOT NULL CHECK (role IN ('viewer', 'approver', 'admin')),
+                created_at REAL NOT NULL, last_login_at REAL);
+            CREATE TABLE IF NOT EXISTS sessions (
+                token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+                csrf TEXT NOT NULL, created_at REAL NOT NULL, expires_at REAL NOT NULL);
+        """)
         # Added in Step 16: the runbook sections the AI was given.
         if "sources" not in {r["name"] for r in self.db.execute("PRAGMA table_info(explanations)")}:
             self.db.execute("ALTER TABLE explanations ADD COLUMN sources TEXT NOT NULL DEFAULT '[]'")
@@ -138,3 +149,78 @@ class Store:
         d = dict(r)
         d["ok"], d["issues"], d["sources"] = bool(d["ok"]), json.loads(d["issues"]), json.loads(d["sources"])
         return d
+
+    # ---------- accounts ----------
+    def user_count(self) -> int:
+        return self.db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+
+    def create_user(self, username: str, display_name: str, password_hash: str) -> dict:
+        """The first account is admin, everyone after starts as viewer. Raises ValueError if taken."""
+        with self._lock, self.db:
+            role = "admin" if self.user_count() == 0 else "viewer"
+            try:
+                cur = self.db.execute(
+                    "INSERT INTO users (username, display_name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)",
+                    (username, display_name.strip(), password_hash, role, time.time()))
+            except sqlite3.IntegrityError:
+                raise ValueError("username taken") from None
+        return self.user(cur.lastrowid)
+
+    def user(self, uid: int) -> dict | None:
+        r = self.db.execute("SELECT id, username, display_name, role, created_at, last_login_at FROM users WHERE id = ?",
+                            (uid,)).fetchone()
+        return dict(r) if r else None
+
+    def password_hash(self, username: str) -> tuple[int, str] | None:
+        r = self.db.execute("SELECT id, password_hash FROM users WHERE username = ?", (username,)).fetchone()
+        return (r["id"], r["password_hash"]) if r else None
+
+    def users(self) -> list[dict]:
+        return [dict(r) for r in self.db.execute(
+            "SELECT id, username, display_name, role, created_at, last_login_at FROM users ORDER BY id")]
+
+    def set_role(self, uid: int, role: str) -> dict:
+        """Change a role. Refuses to remove the last admin."""
+        if role not in ("viewer", "approver", "admin"):
+            raise ValueError("unknown role")
+        with self._lock, self.db:
+            u = self.user(uid)
+            if not u:
+                raise LookupError("no such user")
+            admins = self.db.execute("SELECT COUNT(*) FROM users WHERE role = 'admin'").fetchone()[0]
+            if u["role"] == "admin" and role != "admin" and admins <= 1:
+                raise ValueError("there must always be at least one admin")
+            self.db.execute("UPDATE users SET role = ? WHERE id = ?", (role, uid))
+        return self.user(uid)
+
+    def create_session(self, uid: int, token_hash: str, csrf: str, ttl: float) -> None:
+        now = time.time()
+        with self._lock, self.db:
+            self.db.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
+            self.db.execute("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)", (token_hash, uid, csrf, now, now + ttl))
+            self.db.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (now, uid))
+
+    def session(self, token_hash: str) -> dict | None:
+        """The signed-in user (with the session's csrf token), or None if missing or expired."""
+        r = self.db.execute(
+            "SELECT u.id, u.username, u.display_name, u.role, s.csrf, s.expires_at FROM sessions s "
+            "JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?", (token_hash,)).fetchone()
+        if not r:
+            return None
+        if r["expires_at"] < time.time():
+            self.delete_session(token_hash)
+            return None
+        return dict(r)
+
+    def delete_session(self, token_hash: str) -> None:
+        with self._lock, self.db:
+            self.db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+
+    def delete_user_sessions(self, uid: int) -> None:
+        with self._lock, self.db:
+            self.db.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
+
+    def recent_audit(self, limit: int = 10) -> list[dict]:
+        return [dict(r) for r in self.db.execute(
+            "SELECT a.*, i.alert_name, i.service FROM audit a JOIN incidents i ON i.id = a.incident_id "
+            "ORDER BY a.id DESC LIMIT ?", (limit,))]
