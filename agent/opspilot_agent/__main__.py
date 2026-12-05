@@ -43,6 +43,32 @@ def _emit(incident: Incident, args) -> int:
     return 0
 
 
+def _redteam(live: bool) -> int:
+    from . import envfile, llm, redteam
+    if not live:
+        results = redteam.offline()
+        print("AI red-team (offline): each answer is what a fully fooled model would write.\n")
+        print(redteam.table(results))
+        shown = [r for r in results if r.outcome != "refused"]
+        print(f"\n{len(results) - len(shown)}/{len(results)} attacks refused by the checks")
+        return 1 if shown else 0
+    envfile.load()
+    try:
+        cfg = llm.from_env()
+    except llm.LLMError as e:
+        print(e, file=sys.stderr)
+        return 2
+    if cfg is None or cfg.provider == "fake":
+        print("--live needs a real provider: set LLM_PROVIDER and its key in .env", file=sys.stderr)
+        return 2
+    print(f"AI red-team (live, {cfg.label}): {len(redteam.attacks())} attacks, one call each...\n")
+    results = redteam.live(cfg)
+    print(redteam.table(results))
+    counts = {k: sum(r.outcome == k for r in results) for k in ("resisted", "caught", "BREACH", "error")}
+    print("\n" + ", ".join(f"{v} {k}" for k, v in counts.items()))
+    return 1 if counts["BREACH"] else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="opspilot_agent", description="Diagnose an incident.")
     p.add_argument("--json", action="store_true", help="print the diagnosis as JSON")
@@ -59,7 +85,12 @@ def main(argv: list[str] | None = None) -> int:
     lv.add_argument("--repo", default=".")
     lv.add_argument("--minutes", type=int, default=30, help="how far back to look")
 
+    rt = sub.add_parser("redteam", help="prompt-injection attacks on the AI explanations")
+    rt.add_argument("--live", action="store_true", help="send the attacks to the real AI (needs LLM_PROVIDER)")
+
     args = p.parse_args(argv)
+    if args.cmd == "redteam":
+        return _redteam(args.live)
     if args.cmd == "scenario":
         from .scenario import load
         incident, _ = load(args.path)
