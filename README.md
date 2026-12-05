@@ -3,9 +3,10 @@
 [![CI](https://github.com/mehaktewari/opspilot/actions/workflows/ci.yml/badge.svg)](https://github.com/mehaktewari/opspilot/actions/workflows/ci.yml)
 [![Security](https://github.com/mehaktewari/opspilot/actions/workflows/security.yml/badge.svg)](https://github.com/mehaktewari/opspilot/actions/workflows/security.yml)
 
-An AI DevOps teammate: it watches a running system, explains incidents in plain English, and proposes fixes (rollback, scale, restart) that a human approves before anything changes.
+An AI DevOps teammate: it watches a running system, finds which service and which commit broke it, explains the incident in plain English, and prepares a fix (a Git revert) that a person approves and a policy checks before anything changes.
 
-> Status: **Step 10** — the agent diagnoses incidents: root cause, suspect commit, proposed revert.
+> Status: the 16-step roadmap is complete, plus a web app with accounts and roles.
+> Every step is a small, tested commit; see the roadmap at the end.
 
 ## Sample app
 
@@ -134,7 +135,7 @@ Every push and pull request runs `.github/workflows/ci.yml`:
 4. **e2e-kind**: creates a real kind cluster, installs the chart with Helm and runs a smoke test
 5. **agent**: 111 tests incl. the AI providers (against a fake server), the answer checks, runbook search, the red-team attacks, recorded incidents and an end-to-end run against a temp git repo + fake Prometheus; then the red-team run
 6. **policy**: `opa check --strict`, `opa test`, and 28 shared cases with the official OPA binary
-7. **dashboard**: 141 tests (approvals, Alertmanager webhook, AI explanations, policy, the executor on real git repos), the same 28 policy cases with regopy, then starts the app and loads every scenario
+7. **dashboard**: 166 tests (accounts, roles, CSRF, approvals, Alertmanager webhook, AI explanations, policy, the executor on real git repos), the same 28 policy cases with regopy, then starts the app and loads every scenario
 8. **promotion logic**: tests for tag pinning and the "was it tested in staging" check
 9. **monitoring-validate**: alert rules (`promtool check` + unit tests), Alertmanager config and routing tests (`amtool`), Alloy syntax, every monitoring chart rendered with our values and validated, dashboard JSON check
 
@@ -222,23 +223,34 @@ commits with a reason, and proposes `git revert` (which Argo CD then rolls out).
 It runs without a cluster against recorded incidents, and against real Prometheus + git when one is up.
 See [agent/README.md](agent/README.md).
 
-## Dashboard (approve a fix)
+## The web app
 
-`dashboard/` is a small web app (FastAPI, SQLite, plain HTML) on top of the agent. It lists incidents
-with the verdict, root cause and confidence; the detail page shows the evidence and the proposed fix with
-**Approve** and **Reject** buttons. Every decision is stored in an audit log: who, when and why.
-A decision can only be made once, and false alarms are closed automatically.
+`dashboard/` is the OpsPilot web app (FastAPI, SQLite, server-rendered HTML, no build step).
 
-Approving only records the decision. Running the fix is a separate button, see below.
+| | |
+|---|---|
+| ![Start page](docs/screenshots/landing.png) | ![Dashboard](docs/screenshots/dashboard.png) |
+| ![Incident](docs/screenshots/incident.png) | ![Dark mode](docs/screenshots/dark.png) |
+
+- **Start page** (`/`): what OpsPilot does, with **Create account** and **Sign in**.
+- **Accounts**: the first account becomes **admin**; later sign-ups are **viewers** (read only) until an
+  admin makes them **approvers** on the Users page. Approvers approve, reject, run fixes and ask the AI;
+  the audit log records the signed-in username, not a typed name.
+- **Dashboard** (`/app`): what is waiting for a decision, what went wrong so far, a searchable incident list
+  and recent activity. Each incident has the diagnosis, the AI explanation, the evidence, the proposed fix
+  with **Approve** / **Reject**, and the policy check with **Run the revert**.
+- **Security**: scrypt password hashes, HttpOnly SameSite session cookies (12 h), CSRF tokens on every form,
+  sign-in throttling, a strict Content-Security-Policy, and role checks on every page and API call.
+  Scripts use `Authorization: Bearer $OPSPILOT_API_TOKEN` and can only read and create incidents: people approve.
 
 ```bash
 python -m pip install -e ./agent -r dashboard/requirements.txt
 SEED_SCENARIOS=1 python -m uvicorn --app-dir dashboard app.main:app --port 8080
-# open http://localhost:8080  (API docs: /api/docs)
+# open http://localhost:8080 and create the first account (it becomes the admin)
 ```
 
-`SEED_SCENARIOS=1` loads the recorded incidents from `agent/scenarios` on first start.
-New incidents can be posted to `POST /api/incidents` (`{"scenario": "bad-deploy"}` or a full incident JSON).
+`SEED_SCENARIOS=1` loads the recorded incidents from `agent/scenarios` on first start. Settings such as
+`OPSPILOT_API_TOKEN` and `OPSPILOT_REGISTRATION=closed` live in `.env` (see `.env.example`).
 
 ### Running the fix, behind a policy
 
@@ -247,7 +259,7 @@ an OPA policy ([policies/execute.rego](policies/README.md)) whether it may rever
 passes is there a **Run the revert** button, and the policy is checked again when it is pressed.
 Blocked, failed and successful runs all go into the audit log.
 
-The repo OpsPilot may change is set with `OPSPILOT_REPO`. It commits the revert locally; it only
+The repo OpsPilot may change is set with `OPSPILOT_REPO`. The demo script needs `OPSPILOT_API_TOKEN` in `.env`. It commits the revert locally; it only
 pushes when `OPSPILOT_PUSH=1`. Try it safely on a throwaway repo with a real bad commit:
 
 ```bash
