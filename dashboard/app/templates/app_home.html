@@ -1,0 +1,77 @@
+{% extends "_app.html" %}
+{% block title %}Incidents: OpsPilot{% endblock %}
+{% block heading %}Incidents{% endblock %}
+{% block content %}
+<section class="tally" aria-label="Incidents by status">
+  <a class="tally-item t-open" href="/app?status=open"><b>{{ counts.open }}</b>waiting for a decision</a>
+  <a class="tally-item t-approved" href="/app?status=approved"><b>{{ counts.approved }}</b>approved, not fixed yet</a>
+  <a class="tally-item t-fixed" href="/app?status=fixed"><b>{{ counts.fixed }}</b>fixed by OpsPilot</a>
+  <a class="tally-item t-other" href="/app?status=closed"><b>{{ counts.closed + counts.rejected }}</b>closed or rejected</a>
+</section>
+
+<div class="grid-2">
+  <section class="panel">
+    <h2>Needs a decision</h2>
+    {% if waiting %}
+    <ul class="waiting">
+      {% for i in waiting %}{% set d = i.diagnosis %}
+      <li><a href="/app/incidents/{{ i.id }}"><span class="verdict v-{{ d.verdict }}">{{ verdict_label.get(d.verdict, d.verdict) }}</span>
+        #{{ i.id }} {{ d.root_cause_service or i.service }}{% if d.suspect_commit %}, commit <code>{{ d.suspect_commit }}</code>{% endif %}</a>
+        <span class="muted">{{ i.created_at | ago }}</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted">Nothing is waiting. New alerts show up here.</p>{% endif %}
+  </section>
+
+  <section class="panel">
+    <h2>What went wrong, so far</h2>
+    {% set most = (verdicts.values() | max) or 1 %}
+    <ul class="bars">
+      {% for v, n in verdicts.items() %}
+      <li><a href="/app?verdict={{ v }}"><span class="bar-label">{{ verdict_label[v] }}</span>
+        <span class="bar"><span class="bar-fill v-{{ v }}" style="width: {{ (n / most * 100) | round | int }}%"></span></span>
+        <span class="bar-n">{{ n }}</span></a></li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+
+<section class="panel">
+  <form class="filters" method="get" action="/app" role="search">
+    <input type="search" name="q" value="{{ q }}" placeholder="Search by service, commit or number" aria-label="Search incidents">
+    <select name="status" aria-label="Status"><option value="">Any status</option>
+      {% for s in statuses %}<option value="{{ s }}" {% if s == status %}selected{% endif %}>{{ s | capitalize }}</option>{% endfor %}</select>
+    <select name="verdict" aria-label="Verdict"><option value="">Any verdict</option>
+      {% for v, label in verdict_label.items() %}<option value="{{ v }}" {% if v == verdict %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    <button class="btn btn-sm">Filter</button>
+    {% if q or status or verdict %}<a class="clear" href="/app">Clear</a>{% endif %}
+  </form>
+
+  {% if incidents %}
+  <table class="list">
+    <thead><tr><th>#</th><th>Alert</th><th>Verdict</th><th>Root cause</th><th>Confidence</th><th>Status</th><th>When</th></tr></thead>
+    <tbody>
+    {% for i in incidents %}{% set d = i.diagnosis %}
+      <tr>
+        <td><a href="/app/incidents/{{ i.id }}">{{ i.id }}</a></td>
+        <td><a href="/app/incidents/{{ i.id }}">{{ i.alert_name }}</a><div class="muted">on {{ i.service }}, from {{ i.source }}</div></td>
+        <td><span class="verdict v-{{ d.verdict }}">{{ verdict_label.get(d.verdict, d.verdict) }}</span></td>
+        <td>{{ d.root_cause_service or "-" }}</td>
+        <td>{{ (d.confidence * 100) | round | int }}%</td>
+        <td><span class="pill pill-{{ i.status }}">{{ i.status }}</span></td>
+        <td class="muted">{{ i.created_at | ago }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% elif total %}<p class="empty">No incident matches that search. <a href="/app">Show all</a></p>
+  {% else %}<p class="empty">No incidents yet. They appear when Alertmanager sends an alert, or try
+    <code>python dashboard/send_test_alert.py</code>.</p>{% endif %}
+</section>
+
+<section class="panel">
+  <h2>Recent activity</h2>
+  {% include "_activity.html" with context %}
+  <p><a href="/app/audit">All activity</a></p>
+</section>
+{% endblock %}

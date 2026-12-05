@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}OpsPilot: your on-call teammate{% endblock %}
+{% block body_class %}public{% endblock %}
+{% block body %}
+<header class="topbar">
+  {% include "_brand.html" %}
+  <nav class="top-links">
+    <a href="#how">How it works</a>
+    <a href="#safety">Safety</a>
+    <a href="https://github.com/mehaktewari/opspilot">Source code</a>
+    <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch light or dark theme"></button>
+    {% if user %}
+      <a class="btn" href="/app">Open dashboard</a>
+    {% else %}
+      <a href="/login">Sign in</a>
+      <a class="btn" href="/register">Create account</a>
+    {% endif %}
+  </nav>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="hero-copy">
+      <h1>Bad deploy at 3&nbsp;a.m.? OpsPilot finds the commit, you approve the fix.</h1>
+      <p class="lead">OpsPilot watches your services, tells the failing service apart from the ones it
+        drags down, names the commit that broke it, and prepares a revert through Git.
+        A person approves; a policy checks; everything is recorded.</p>
+      <div class="hero-actions">
+        {% if user %}<a class="btn btn-lg" href="/app">Open dashboard</a>
+        {% else %}<a class="btn btn-lg" href="/register">Create account</a>
+        <a class="btn btn-lg btn-quiet" href="/login">Sign in</a>{% endif %}
+      </div>
+    </div>
+
+    <figure class="incident-reel" aria-label="An incident handled by OpsPilot">
+      <figcaption>Incident #1 &nbsp;<span class="pill pill-fixed">Fixed</span></figcaption>
+      <ol class="reel">
+        <li class="reel-alert">
+          <time>02:14:05</time>
+          <div><b>Alert</b> orders: 24% of requests failing</div>
+        </li>
+        <li class="reel-diag">
+          <time>02:14:06</time>
+          <div><b>Diagnosis</b> The real problem is <b>inventory</b> (43% errors), which orders calls.
+            It started 30 s after commit <code>a1b2c3d</code> changed inventory's settings.</div>
+        </li>
+        <li class="reel-human">
+          <time>02:16:40</time>
+          <div><b>Approved</b> by mehak: "matches the deploy timing"</div>
+        </li>
+        <li class="reel-policy">
+          <time>02:16:52</time>
+          <div><b>Policy check</b> approved, on main, not a merge, only touches deploy/helm</div>
+        </li>
+        <li class="reel-fix">
+          <time>02:16:53</time>
+          <div><b>Reverted</b> <code>a1b2c3d</code> in Git. Argo CD rolls it out.</div>
+        </li>
+      </ol>
+    </figure>
+  </section>
+
+  <section id="how" class="band">
+    <h2>How an incident goes</h2>
+    <ol class="steps">
+      <li><h3>Alert</h3><p>Prometheus fires, Alertmanager sends critical alerts to OpsPilot. Each alert becomes one incident, never two.</p></li>
+      <li><h3>Diagnose</h3><p>Metrics, the service map and recent commits decide the verdict: bad deploy, upstream failure, restarts or false alarm.</p></li>
+      <li><h3>Explain</h3><p>An AI writes it up in plain English from the evidence and your runbooks. Answers that add anything are not shown.</p></li>
+      <li><h3>Approve and fix</h3><p>An approver signs off, the OPA policy checks the commit, and OpsPilot reverts it in Git.</p></li>
+    </ol>
+  </section>
+
+  <section id="safety" class="band safety-band">
+    <h2>Built so it cannot go rogue</h2>
+    <dl class="guarantees">
+      <div><dt>People decide</dt><dd>Only approvers can approve, reject or run a fix, and each one is a named account.</dd></div>
+      <div><dt>A policy has the last word</dt><dd>OPA refuses merges, old commits, dirty repos and anything touching CI, policies or secrets.</dd></div>
+      <div><dt>Fixes go through Git</dt><dd>A revert is a normal commit. Argo CD deploys it, and undoing it is another revert.</dd></div>
+      <div><dt>The AI is checked</dt><dd>13 prompt-injection attacks run in CI on every push. Invented commits, numbers or commands are refused.</dd></div>
+      <div><dt>Everything is recorded</dt><dd>Who approved, what the policy said, what ran, and what the AI was told.</dd></div>
+    </dl>
+  </section>
+
+  <section class="band stack">
+    <h2>What it runs on</h2>
+    <p>Kubernetes, Helm and Argo CD; Prometheus, Alertmanager, Loki and Grafana; Open Policy Agent;
+      signed images with cosign; GitHub Actions; and Gemini, Claude, OpenAI or a local model through Ollama.</p>
+  </section>
+</main>
+
+<footer class="footer">
+  <span>OpsPilot, a portfolio project by Mehak Tewari.</span>
+  <a href="https://github.com/mehaktewari/opspilot">github.com/mehaktewari/opspilot</a>
+</footer>
+{% endblock %}

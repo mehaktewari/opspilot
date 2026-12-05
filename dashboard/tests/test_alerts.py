@@ -12,6 +12,8 @@ from app.executor import Settings
 from app.main import create_app
 from app.store import Store
 
+from .web import sign_in
+
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = ROOT / "policies" / "execute.rego"
 
@@ -32,7 +34,9 @@ def make(prometheus=None, token=None):
     app = create_app(Store(":memory:"), ROOT / "agent" / "scenarios", seed=False,
                      settings=Settings(None, False, POLICY),
                      alert_settings=AlertSettings(prometheus, ROOT, token))
-    return TestClient(app)
+    c = TestClient(app)
+    sign_in(c, "mehak", "approver")
+    return c
 
 
 def test_alert_without_prometheus_is_recorded_not_guessed():
@@ -131,8 +135,8 @@ def test_bad_payloads_are_rejected(payload):
 def test_html_shows_alertmanager_incident():
     with make() as c:
         iid = c.post("/api/alertmanager", json=body(firing())).json()["created"][0]
-        page = c.get(f"/incidents/{iid}").text
-    assert "source alertmanager" in page and "Unknown" in page
+        page = c.get(f"/app/incidents/{iid}").text
+    assert "from alertmanager" in page and "Unknown" in page
 
 
 def test_database_from_step_13_is_upgraded(tmp_path):

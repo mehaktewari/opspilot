@@ -4,14 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}OpsPilot{% endblock %}</title>
+  <link rel="icon" href="{{ url_for('static', path='favicon.svg') }}" type="image/svg+xml">
   <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}">
+  <script src="{{ url_for('static', path='app.js') }}"></script>
 </head>
-<body>
-  <header>
-    <a class="brand" href="/">OpsPilot</a>
-    <span class="tag">AI DevOps teammate: it diagnoses, a human approves</span>
-    <a class="api" href="/api/docs">API</a>
-  </header>
-  <main>{% block content %}{% endblock %}</main>
+<body class="{% block body_class %}{% endblock %}">
+{% block body %}{% endblock %}
 </body>
 </html>

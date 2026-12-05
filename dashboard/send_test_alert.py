@@ -50,7 +50,7 @@ def main() -> None:
         out = json.load(r)
     print(json.dumps(out))
     for iid in out.get("created", []):
-        print(f"New incident: {args.dashboard.rstrip('/')}/incidents/{iid}")
+        print(f"New incident: {args.dashboard.rstrip('/')}/app/incidents/{iid}")
 
 
 if __name__ == "__main__":

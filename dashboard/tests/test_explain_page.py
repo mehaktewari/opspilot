@@ -11,6 +11,8 @@ from app.executor import Settings
 from app.main import create_app
 from app.store import Store
 
+from .web import sign_in
+
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = ROOT / "policies" / "execute.rego"
 
@@ -18,8 +20,10 @@ POLICY = ROOT / "policies" / "execute.rego"
 def client(cfg):
     app = create_app(Store(":memory:"), ROOT / "agent" / "scenarios", seed=False,
                      settings=Settings(None, False, POLICY), alert_settings=AlertSettings(None, ROOT, None),
-                     llm_config=cfg)
-    return TestClient(app)
+                     llm_config=cfg, api_token=None)
+    c = TestClient(app)
+    c.csrf = sign_in(c, "mehak", "approver")
+    return c
 
 
 def add(c, name="bad-deploy"):
@@ -29,22 +33,22 @@ def add(c, name="bad-deploy"):
 def test_off_by_default_explains_how_to_turn_it_on():
     with client(None) as c:
         iid = add(c)
-        page = c.get(f"/incidents/{iid}").text
-        assert "set LLM_PROVIDER" in page and "Explain with AI" not in page
+        page = c.get(f"/app/incidents/{iid}").text
+        assert "LLM_PROVIDER" in page and "Explain with AI" not in page
         assert c.post(f"/api/incidents/{iid}/explain").status_code == 409
 
 
 def test_explain_shows_checked_text_and_is_audited():
     with client(llm.LLMConfig("fake", "fake")) as c:
         iid = add(c)
-        assert "Explain with AI" in c.get(f"/incidents/{iid}").text
-        r = c.post(f"/incidents/{iid}/explain", follow_redirects=False)
+        assert "Explain with AI" in c.get(f"/app/incidents/{iid}").text
+        r = c.post(f"/app/incidents/{iid}/explain", data={"csrf": c.csrf}, follow_redirects=False)
         assert r.status_code == 303
         got = c.get(f"/api/incidents/{iid}").json()
         assert got["explanation"]["ok"] and "a1b2c3d" in got["explanation"]["text"]
         assert got["explanation"]["sources"][0] == "high-error-rate.md § 4. Fix"
         assert got["audit"][-1]["actor"] == "opspilot-llm" and got["audit"][-1]["action"] == "explained"
-        page = c.get(f"/incidents/{iid}").text
+        page = c.get(f"/app/incidents/{iid}").text
         assert "Explain again" in page and "fake/fake" in page
         assert "Runbook sections it was given" in page and "high-error-rate.md § 4. Fix" in page
         assert c.post(f"/api/incidents/{iid}/explain").status_code == 429     # not twice in a row
@@ -57,7 +61,7 @@ def test_refused_answer_is_not_shown(monkeypatch):
         iid = add(c)
         out = c.post(f"/api/incidents/{iid}/explain").json()
         assert out["ok"] is False and out["text"] == ""
-        page = c.get(f"/incidents/{iid}").text
+        page = c.get(f"/app/incidents/{iid}").text
         assert "not shown" in page and "deadbee1" in page          # the reason names it...
         assert "we have reverted it" not in page                   # ...but the text is not shown
         assert c.get(f"/api/incidents/{iid}").json()["audit"][-1]["action"] == "explanation_refused"
@@ -69,8 +73,8 @@ def test_provider_failure_is_reported(monkeypatch):
     monkeypatch.setattr(ai.llm, "complete", down)
     with client(llm.LLMConfig("gemini", "m", "k", "http://unused")) as c:
         iid = add(c)
-        c.post(f"/incidents/{iid}/explain")
-        assert "free-tier quota" in c.get(f"/incidents/{iid}").text
+        c.post(f"/app/incidents/{iid}/explain", data={"csrf": c.csrf})
+        assert "free-tier quota" in c.get(f"/app/incidents/{iid}").text
 
 
 def test_ai_text_is_escaped(monkeypatch):
@@ -79,7 +83,7 @@ def test_ai_text_is_escaped(monkeypatch):
     with client(llm.LLMConfig("gemini", "m", "k", "http://unused")) as c:
         iid = add(c)
         c.post(f"/api/incidents/{iid}/explain")
-        page = c.get(f"/incidents/{iid}").text
+        page = c.get(f"/app/incidents/{iid}").text
         assert "<script>alert(1)</script>" not in page and "&lt;script&gt;" in page
 
 
@@ -89,8 +93,9 @@ def test_misconfigured_provider_does_not_crash(monkeypatch):
     app = create_app(Store(":memory:"), ROOT / "agent" / "scenarios", seed=False,
                      settings=Settings(None, False, POLICY), alert_settings=AlertSettings(None, ROOT, None))
     with TestClient(app) as c:
+        sign_in(c, "mehak", "approver")
         iid = add(c)
-        assert "needs ANTHROPIC_API_KEY" in c.get(f"/incidents/{iid}").text
+        assert "needs ANTHROPIC_API_KEY" in c.get(f"/app/incidents/{iid}").text
 
 
 @pytest.mark.parametrize("iid", [999])

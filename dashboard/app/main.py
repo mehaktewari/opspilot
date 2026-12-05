@@ -1,38 +1,47 @@
-"""OpsPilot dashboard.
+"""OpsPilot web app.
 
-Pages:  /                      incidents list
-        /incidents/{id}        diagnosis, evidence, proposed action, Approve / Reject, audit log
-API:    GET  /api/incidents, GET /api/incidents/{id}
-        POST /api/incidents            {"scenario": "bad-deploy"}  or a full incident JSON
-        POST /api/incidents/{id}/decision  {"approver": "...", "approve": true, "note": ""}
-        POST /api/incidents/{id}/execute   {"requested_by": "..."}
-        POST /api/alertmanager             Alertmanager webhook: firing alerts become incidents
-        POST /api/incidents/{id}/explain   ask the configured AI to explain the diagnosis
+Public:   /                      what OpsPilot is, with Sign in / Create account
+          /login, /register      accounts (auth.py); POST /logout
+Signed in: /app                  dashboard: summary, incidents (search and filters), recent activity
+          /app/incidents/{id}    diagnosis, AI explanation, approve / reject, safety check, run the fix
+          /app/audit             everything everyone did
+          /app/users             admins: who can approve
+API:      GET  /api/me, /api/incidents, /api/incidents/{id}
+          POST /api/incidents                 {"scenario": "bad-deploy"} or a full incident JSON
+          POST /api/incidents/{id}/decision   {"approve": true, "note": ""}
+          POST /api/incidents/{id}/execute    run the approved fix (policy-checked)
+          POST /api/incidents/{id}/explain    ask the configured AI
+          POST /api/alertmanager              Alertmanager webhook (ALERTMANAGER_TOKEN)
+  API calls use the signed-in session (with an X-CSRF-Token header for POSTs), or
+  "Authorization: Bearer <OPSPILOT_API_TOKEN>" for scripts, which may only read and create incidents.
 
-Approving records the decision. Running the fix is a separate, explicit step, and it only
-happens when policies/execute.rego allows it (see app/executor.py). Every attempt is audited.
+Roles: viewer reads; approver approves, rejects, runs fixes and asks the AI; admin also manages users.
+Every action is recorded in the audit log under the signed-in username.
 """
 from __future__ import annotations
 
 import hmac
 import logging
 import os
-import sqlite3
 import re
+import secrets
+import sqlite3
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from opspilot_agent import envfile, explain as ai, llm, runbooks
 from opspilot_agent.analyzer import diagnose
 from opspilot_agent.scenario import load as load_scenario, parse as parse_scenario
 
-from . import alerts, executor
+from . import alerts, auth, executor
 from .alerts import AlertSettings
 from .executor import Settings
 from .store import Store
@@ -40,7 +49,9 @@ from .store import Store
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 SCENARIO_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
-APPROVER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._@-]{0,63}$")
+FORM_COOKIE = "opspilot_form"
+RANK = {"viewer": 0, "approver": 1, "admin": 2}
+SERVICE_USER = {"id": 0, "username": "api-token", "display_name": "API token", "role": "service", "csrf": ""}
 
 VERDICT_LABEL = {
     "bad_deploy": "Bad deploy",
@@ -49,11 +60,18 @@ VERDICT_LABEL = {
     "false_alarm": "False alarm",
     "unknown": "Unknown",
 }
+STATUSES = ("open", "approved", "fixed", "rejected", "closed")
+
+
+class NeedLogin(Exception):
+    def __init__(self, next_path: str):
+        self.next_path = next_path
 
 
 def create_app(store: Store | None = None, scenarios_dir: Path | None = None, seed: bool | None = None,
                settings: Settings | None = None, alert_settings: AlertSettings | None = None,
-               llm_config: "llm.LLMConfig | None | str" = "env") -> FastAPI:
+               llm_config: "llm.LLMConfig | None | str" = "env", api_token: str | None = "env",
+               registration: str | None = None) -> FastAPI:
     store = store or Store(os.environ.get("DASHBOARD_DB", "opspilot-dashboard.db"))
     settings = settings or Settings.from_env()
     alert_settings = alert_settings or AlertSettings.from_env()
@@ -63,8 +81,12 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
             llm_config = llm.from_env()
         except llm.LLMError as e:      # misconfigured: keep running, show why on the page
             llm_config, llm_error = None, str(e)
+    if api_token == "env":
+        api_token = os.environ.get("OPSPILOT_API_TOKEN") or None
+    registration = (registration or os.environ.get("OPSPILOT_REGISTRATION") or "open").lower()
+    throttle = auth.LoginThrottle()
     scenarios_dir = scenarios_dir or Path(os.environ.get("SCENARIOS_DIR", REPO / "agent" / "scenarios"))
-    app = FastAPI(title="OpsPilot dashboard", docs_url="/api/docs", redoc_url=None)
+    app = FastAPI(title="OpsPilot", docs_url="/api/docs", redoc_url=None)
     app.state.store = store
     app.state.settings = settings
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -75,6 +97,82 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
                            else f"off ({llm_error})" if llm_error else "off (set LLM_PROVIDER in .env)")
     templates.env.filters["ago"] = _ago
     templates.env.filters["when"] = lambda t: time.strftime("%d %b %H:%M:%S", time.localtime(t))
+    templates.env.globals["statuses"] = STATUSES
+    templates.env.globals["can"] = lambda user, role: bool(user) and RANK.get(user["role"], -1) >= RANK[role]
+
+    # ---------- who is asking ----------
+    def session_user(request: Request) -> dict | None:
+        token = request.cookies.get(auth.COOKIE)
+        return store.session(auth.token_hash(token)) if token else None
+
+    def page_user(request: Request, role: str = "viewer") -> dict:
+        u = session_user(request)
+        if not u:
+            raise NeedLogin(request.url.path)
+        if RANK[u["role"]] < RANK[role]:
+            raise HTTPException(403, f"Your role is {u['role']}. This needs {role}: ask an admin on the Users page.")
+        return u
+
+    def form_user(request: Request, csrf: str, role: str) -> dict:
+        u = page_user(request, role)
+        if not auth.same(u["csrf"], csrf):
+            raise HTTPException(403, "This form has expired. Reload the page and try again.")
+        return u
+
+    def api_user(request: Request, role: str = "viewer", write: bool = False, service_ok: bool = False) -> dict:
+        sent = request.headers.get("authorization", "")
+        if api_token and sent.startswith("Bearer ") and hmac.compare_digest(sent[7:].encode(), api_token.encode()):
+            if service_ok:
+                return SERVICE_USER
+            raise HTTPException(403, "the API token can only read and create incidents; people approve")
+        u = session_user(request)
+        if not u:
+            raise HTTPException(401, "sign in, or send Authorization: Bearer <OPSPILOT_API_TOKEN>")
+        if write and not auth.same(u["csrf"], request.headers.get("x-csrf-token")):
+            raise HTTPException(403, "missing or wrong X-CSRF-Token header")
+        if RANK[u["role"]] < RANK[role]:
+            raise HTTPException(403, f"needs the {role} role")
+        return u
+
+    def render(request: Request, name: str, ctx: dict, status: int = 200, user: dict | None = None):
+        return templates.TemplateResponse(request, name, {"user": user, **ctx}, status_code=status)
+
+    def form_token(request: Request) -> str:
+        return request.cookies.get(FORM_COOKIE) or secrets.token_urlsafe(24)
+
+    def with_form_cookie(resp, token: str, request: Request):
+        resp.set_cookie(FORM_COOKIE, token, httponly=True, samesite="lax", secure=secure(request), max_age=3600)
+        return resp
+
+    def secure(request: Request) -> bool:
+        return request.url.scheme == "https" or os.environ.get("COOKIE_SECURE") == "1"
+
+    def safe_next(path: str | None) -> str:
+        return path if path and path.startswith("/app") and "//" not in path and "\\" not in path else "/app"
+
+    @app.exception_handler(NeedLogin)
+    async def need_login(request: Request, exc: NeedLogin):
+        return RedirectResponse(f"/login?next={quote(exc.next_path)}", status_code=303)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException):
+        if request.url.path.startswith(("/api", "/healthz", "/static")):
+            return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
+        return render(request, "error.html", {"code": exc.status_code, "message": exc.detail},
+                      exc.status_code, session_user(request))
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        resp = await call_next(request)
+        resp.headers.setdefault("Content-Security-Policy",
+                                "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                                "script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "same-origin")
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        if request.url.path.startswith(("/app", "/login", "/register", "/api")):
+            resp.headers.setdefault("Cache-Control", "no-store")
+        return resp
 
     def add_from_scenario(name: str) -> int:
         if not SCENARIO_NAME.match(name):
@@ -96,25 +194,19 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
             raise HTTPException(404, "incident not found")
         return inc
 
-    def validate(approver: str, note: str) -> tuple[str, str]:
-        approver, note = approver.strip(), note.strip()
-        if not APPROVER.match(approver):
-            raise HTTPException(400, "approver: 1-64 letters, digits, spaces, . _ @ -")
-        if len(note) > 500:
-            raise HTTPException(400, "note: at most 500 characters")
-        return approver, note
-
-    def decide(iid: int, approver: str, note: str, approve: bool) -> dict:
+    def decide(iid: int, user: dict, note: str, approve: bool) -> dict:
         get_or_404(iid)
-        approver, note = validate(approver, note)
+        note = note.strip()
+        if len(note) > 500:
+            raise HTTPException(400, "Note: at most 500 characters.")
         try:
-            return store.decide(iid, approver, approve, note)
+            return store.decide(iid, user["username"], approve, note)
         except ValueError:
             raise HTTPException(409, "this incident is not open (already decided, or nothing to approve)")
 
-    def execute(iid: int, requested_by: str) -> tuple[int, dict]:
+    def execute(iid: int, user: dict) -> tuple[int, dict]:
         inc = get_or_404(iid)
-        requested_by, _ = validate(requested_by, "")
+        requested_by = user["username"]
         out = executor.run(inc, store.approver(iid), requested_by, settings)
         who = f"requested by {requested_by}"
         if out.ran:
@@ -134,55 +226,207 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
         store.record(iid, "opspilot-executor", "failed", f"{who}: " + "; ".join(out.notes))
         return 500, _result(out, store.get(iid))
 
-    # ---------- pages ----------
-    @app.get("/", response_class=HTMLResponse)
-    def index(request: Request):
-        incidents = store.list()
-        counts = {s: sum(1 for i in incidents if i["status"] == s) for s in ("open", "approved", "fixed", "rejected", "closed")}
-        return templates.TemplateResponse(request, "index.html", {"incidents": incidents, "counts": counts})
-
-    @app.get("/incidents/{iid}", response_class=HTMLResponse)
-    def incident_page(request: Request, iid: int):
+    def incident_context(iid: int) -> dict:
         inc = get_or_404(iid)
         safety = None
         if inc["status"] == "approved" and inc["diagnosis"]["action"]["kind"] == "git_revert":
             decision, data = executor.check(inc, store.approver(iid), settings)
             safety = {"allow": decision.allow, "reasons": decision.reasons, "commit": data["commit"],
                       "repo": str(settings.repo) if settings.repo else None, "push": settings.push}
-        return templates.TemplateResponse(request, "incident.html",
-                                          {"inc": inc, "audit": store.audit(iid), "safety": safety,
-                                           "explanation": store.explanation(iid)})
+        return {"inc": inc, "audit": store.audit(iid), "safety": safety, "explanation": store.explanation(iid)}
 
-    @app.post("/incidents/{iid}/approve")
-    def approve_form(iid: int, approver: str = Form(...), note: str = Form("")):
-        decide(iid, approver, note, True)
-        return RedirectResponse(f"/incidents/{iid}", status_code=303)
+    def run_explain(iid: int, user: dict) -> dict:
+        inc = get_or_404(iid)
+        if llm_config is None:
+            raise HTTPException(409, llm_error or "AI explanations are off: set LLM_PROVIDER and its key in .env")
+        last = store.explanation(iid)
+        if last and time.time() - last["at"] < 20:
+            raise HTTPException(429, "Just explained. Wait a few seconds before asking again.")
+        chunks = runbooks.for_incident(inc["diagnosis"], inc["alert_name"], REPO / "docs" / "runbooks")
+        e = ai.explain(inc["diagnosis"], inc["alert_name"], inc["service"], llm_config, chunks=chunks)
+        store.add_explanation(iid, e.provider, e.ok, e.text, e.issues, e.sources)
+        return store.explanation(iid)
 
-    @app.post("/incidents/{iid}/reject")
-    def reject_form(iid: int, approver: str = Form(...), note: str = Form("")):
-        decide(iid, approver, note, False)
-        return RedirectResponse(f"/incidents/{iid}", status_code=303)
+    # ---------- public pages ----------
+    @app.get("/", response_class=HTMLResponse)
+    def landing(request: Request):
+        return render(request, "landing.html", {"page": "landing"}, user=session_user(request))
 
-    @app.post("/incidents/{iid}/execute")
-    def execute_form(iid: int, requested_by: str = Form(...)):
-        execute(iid, requested_by)
-        return RedirectResponse(f"/incidents/{iid}", status_code=303)
-
-    # ---------- API ----------
     @app.get("/healthz")
     def healthz():
         return {"status": "ok"}
 
+    @app.get("/login", response_class=HTMLResponse)
+    def login_page(request: Request, next: str | None = None):
+        if session_user(request):
+            return RedirectResponse(safe_next(next), status_code=303)
+        tok = form_token(request)
+        resp = render(request, "auth.html", {"mode": "login", "form": tok, "next": safe_next(next),
+                                             "first": store.user_count() == 0})
+        return with_form_cookie(resp, tok, request)
+
+    @app.post("/login")
+    def login(request: Request, username: str = Form(""), password: str = Form(""),
+              form: str = Form(""), next: str = Form("/app")):
+        username = username.strip().lower()
+        keys = (f"user:{username}", f"ip:{request.client.host if request.client else '?'}")
+        ctx = {"mode": "login", "form": form, "next": safe_next(next), "username": username,
+               "first": store.user_count() == 0}
+        if not auth.same(request.cookies.get(FORM_COOKIE), form):
+            return render(request, "auth.html", {**ctx, "errors": ["This form has expired. Try again."],
+                                                 "form": form_token(request)}, 400)
+        wait = throttle.blocked(*keys)
+        if wait:
+            return render(request, "auth.html", {**ctx, "errors": [
+                f"Too many failed sign-ins. Try again in {int(wait) + 1} seconds."]}, 429)
+        found = store.password_hash(username)
+        if not auth.check_login(password, found[1] if found else None):
+            throttle.failed(*keys)
+            return render(request, "auth.html", {**ctx, "errors": ["Wrong username or password."]}, 400)
+        throttle.succeeded(*keys)
+        return start_session(request, found[0], safe_next(next))
+
+    def start_session(request: Request, uid: int, to: str):
+        token, csrf = auth.new_token(), auth.new_token()
+        store.create_session(uid, auth.token_hash(token), csrf, auth.SESSION_SECONDS)
+        resp = RedirectResponse(to, status_code=303)
+        resp.set_cookie(auth.COOKIE, token, httponly=True, samesite="lax", secure=secure(request),
+                        max_age=auth.SESSION_SECONDS, path="/")
+        resp.delete_cookie(FORM_COOKIE)
+        return resp
+
+    def registration_open() -> bool:
+        return registration != "closed" or store.user_count() == 0
+
+    @app.get("/register", response_class=HTMLResponse)
+    def register_page(request: Request):
+        if session_user(request):
+            return RedirectResponse("/app", status_code=303)
+        tok = form_token(request)
+        resp = render(request, "auth.html", {"mode": "register", "form": tok, "open": registration_open(),
+                                             "first": store.user_count() == 0})
+        return with_form_cookie(resp, tok, request)
+
+    @app.post("/register")
+    def register(request: Request, username: str = Form(""), display_name: str = Form(""),
+                 password: str = Form(""), confirm: str = Form(""), form: str = Form("")):
+        username = username.strip().lower()
+        ctx = {"mode": "register", "form": form, "open": registration_open(), "username": username,
+               "display_name": display_name, "first": store.user_count() == 0}
+        if not auth.same(request.cookies.get(FORM_COOKIE), form):
+            return render(request, "auth.html", {**ctx, "errors": ["This form has expired. Try again."],
+                                                 "form": form_token(request)}, 400)
+        if not registration_open():
+            return render(request, "auth.html", {**ctx, "errors": ["New accounts are closed. Ask an admin."]}, 403)
+        errors = auth.validate_new_account(username, display_name, password, confirm)
+        if not errors:
+            try:
+                user = store.create_user(username, display_name, auth.hash_password(password))
+            except ValueError:
+                errors = ["That username is taken."]
+        if errors:
+            return render(request, "auth.html", {**ctx, "errors": errors}, 400)
+        return start_session(request, user["id"], "/app")
+
+    @app.post("/logout")
+    def logout(request: Request, csrf: str = Form("")):
+        u = session_user(request)
+        if u and auth.same(u["csrf"], csrf):
+            store.delete_session(auth.token_hash(request.cookies[auth.COOKIE]))
+        resp = RedirectResponse("/", status_code=303)
+        resp.delete_cookie(auth.COOKIE, path="/")
+        return resp
+
+    # ---------- the app (signed in) ----------
+    @app.get("/app", response_class=HTMLResponse)
+    def home(request: Request, q: str = "", status: str = "", verdict: str = ""):
+        user = page_user(request)
+        everything = store.list()
+        counts = {s: sum(1 for i in everything if i["status"] == s) for s in STATUSES}
+        verdicts = {v: sum(1 for i in everything if i["diagnosis"]["verdict"] == v) for v in VERDICT_LABEL}
+        needle = q.strip().lower()
+        shown = [i for i in everything
+                 if (not status or i["status"] == status)
+                 and (not verdict or i["diagnosis"]["verdict"] == verdict)
+                 and (not needle or needle in " ".join([str(i["id"]), i["alert_name"], i["service"],
+                                                         i["diagnosis"].get("root_cause_service") or "",
+                                                         i["diagnosis"].get("suspect_commit") or ""]).lower())]
+        waiting = [i for i in everything if i["status"] == "open"][:5]
+        return render(request, "app_home.html", {
+            "page": "home", "incidents": shown, "total": len(everything), "counts": counts,
+            "verdicts": verdicts, "waiting": waiting, "activity": store.recent_audit(8),
+            "q": q, "status": status, "verdict": verdict}, user=user)
+
+    @app.get("/app/incidents/{iid}", response_class=HTMLResponse)
+    def incident_page(request: Request, iid: int):
+        user = page_user(request)
+        return render(request, "app_incident.html", {"page": "home", **incident_context(iid)}, user=user)
+
+    @app.get("/incidents/{iid}")
+    def old_incident_link(iid: int):
+        return RedirectResponse(f"/app/incidents/{iid}", status_code=301)
+
+    @app.post("/app/incidents/{iid}/approve")
+    def approve_form(request: Request, iid: int, note: str = Form(""), csrf: str = Form("")):
+        decide(iid, form_user(request, csrf, "approver"), note, True)
+        return RedirectResponse(f"/app/incidents/{iid}", status_code=303)
+
+    @app.post("/app/incidents/{iid}/reject")
+    def reject_form(request: Request, iid: int, note: str = Form(""), csrf: str = Form("")):
+        decide(iid, form_user(request, csrf, "approver"), note, False)
+        return RedirectResponse(f"/app/incidents/{iid}", status_code=303)
+
+    @app.post("/app/incidents/{iid}/execute")
+    def execute_form(request: Request, iid: int, csrf: str = Form("")):
+        execute(iid, form_user(request, csrf, "approver"))
+        return RedirectResponse(f"/app/incidents/{iid}", status_code=303)
+
+    @app.post("/app/incidents/{iid}/explain")
+    def explain_form(request: Request, iid: int, csrf: str = Form("")):
+        run_explain(iid, form_user(request, csrf, "approver"))
+        return RedirectResponse(f"/app/incidents/{iid}", status_code=303)
+
+    @app.get("/app/audit", response_class=HTMLResponse)
+    def audit_page(request: Request):
+        user = page_user(request)
+        return render(request, "app_audit.html", {"page": "audit", "rows": store.recent_audit(200)}, user=user)
+
+    @app.get("/app/users", response_class=HTMLResponse)
+    def users_page(request: Request):
+        user = page_user(request, "admin")
+        return render(request, "app_users.html", {"page": "users", "people": store.users(),
+                                                  "registration": registration}, user=user)
+
+    @app.post("/app/users/{uid}/role")
+    def set_role(request: Request, uid: int, role: str = Form(""), csrf: str = Form("")):
+        form_user(request, csrf, "admin")
+        try:
+            store.set_role(uid, role)
+        except LookupError:
+            raise HTTPException(404, "No such user.")
+        except ValueError as e:
+            raise HTTPException(409, f"Not changed: {e}.")
+        return RedirectResponse("/app/users", status_code=303)
+
+    # ---------- API ----------
+    @app.get("/api/me")
+    def api_me(request: Request):
+        u = api_user(request, service_ok=True)
+        return {k: u[k] for k in ("username", "display_name", "role")}
+
     @app.get("/api/incidents")
-    def api_list():
+    def api_list(request: Request):
+        api_user(request, service_ok=True)
         return store.list()
 
     @app.get("/api/incidents/{iid}")
-    def api_get(iid: int):
+    def api_get(request: Request, iid: int):
+        api_user(request, service_ok=True)
         return {**get_or_404(iid), "audit": store.audit(iid), "explanation": store.explanation(iid)}
 
     @app.post("/api/incidents", status_code=201)
     async def api_create(request: Request):
+        api_user(request, "approver", write=True, service_ok=True)
         body = await request.json()
         if isinstance(body, dict) and set(body) == {"scenario"}:
             iid = add_from_scenario(str(body["scenario"]))
@@ -195,31 +439,22 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
         return {"id": iid, **store.get(iid)}
 
     @app.post("/api/incidents/{iid}/decision")
-    async def api_decide(iid: int, request: Request):
+    async def api_decide(request: Request, iid: int):
+        user = api_user(request, "approver", write=True)
         body = await request.json()
-        out = decide(iid, str(body.get("approver", "")), str(body.get("note", "")), bool(body.get("approve")))
+        out = decide(iid, user, str(body.get("note", "")), bool(body.get("approve")))
         return {**out, "audit": store.audit(iid)}
 
-    def run_explain(iid: int) -> dict:
-        inc = get_or_404(iid)
-        if llm_config is None:
-            raise HTTPException(409, llm_error or "AI explanations are off: set LLM_PROVIDER and its key in .env")
-        last = store.explanation(iid)
-        if last and time.time() - last["at"] < 20:
-            raise HTTPException(429, "just explained; wait a few seconds")
-        chunks = runbooks.for_incident(inc["diagnosis"], inc["alert_name"], REPO / "docs" / "runbooks")
-        e = ai.explain(inc["diagnosis"], inc["alert_name"], inc["service"], llm_config, chunks=chunks)
-        store.add_explanation(iid, e.provider, e.ok, e.text, e.issues, e.sources)
-        return store.explanation(iid)
-
-    @app.post("/incidents/{iid}/explain")
-    def explain_form(iid: int):
-        run_explain(iid)
-        return RedirectResponse(f"/incidents/{iid}", status_code=303)
-
     @app.post("/api/incidents/{iid}/explain")
-    async def api_explain(iid: int):
-        return await run_in_threadpool(run_explain, iid)
+    async def api_explain(request: Request, iid: int):
+        user = api_user(request, "approver", write=True)
+        return await run_in_threadpool(run_explain, iid, user)
+
+    @app.post("/api/incidents/{iid}/execute")
+    async def api_execute(request: Request, iid: int):
+        user = api_user(request, "approver", write=True)
+        code, result = await run_in_threadpool(execute, iid, user)
+        return JSONResponse(result, status_code=code)
 
     @app.post("/api/alertmanager")
     async def alertmanager(request: Request):
@@ -256,12 +491,6 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
                 out["duplicates"] += 1
         return out
 
-    @app.post("/api/incidents/{iid}/execute")
-    async def api_execute(iid: int, request: Request):
-        body = await request.json()
-        code, result = await run_in_threadpool(execute, iid, str(body.get("requested_by", "")))
-        return JSONResponse(result, status_code=code)
-
     return app
 
 
@@ -283,4 +512,5 @@ def _ago(t: float) -> str:
 envfile.load(REPO / ".env")
 app = create_app()
 logging.getLogger("uvicorn.error").info(
-    "OpsPilot dashboard: AI explanations %s", app.state.ai_status)
+    "OpsPilot dashboard: AI explanations %s; API token %s", app.state.ai_status,
+    "set" if os.environ.get("OPSPILOT_API_TOKEN") else "not set (scripts must sign in)")

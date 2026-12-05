@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}{{ "Sign in" if mode == "login" else "Create account" }}: OpsPilot{% endblock %}
+{% block body_class %}public auth-page{% endblock %}
+{% block body %}
+<header class="topbar">
+  {% include "_brand.html" %}
+  <nav class="top-links"><button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch light or dark theme"></button></nav>
+</header>
+<main class="auth">
+  <div class="auth-card">
+    {% if mode == "login" %}
+      <h1>Sign in</h1>
+      <p class="muted">to see incidents and approve fixes.</p>
+    {% else %}
+      <h1>Create account</h1>
+      {% if first %}<p class="note">You are the first person here, so this account becomes the <b>admin</b>.</p>
+      {% else %}<p class="muted">New accounts can look at everything. An admin can then let you approve fixes.</p>{% endif %}
+    {% endif %}
+
+    {% if errors %}<div class="alert" role="alert"><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+
+    {% if mode == "register" and not open %}
+      <p>New accounts are closed on this OpsPilot. Ask an admin to open them.</p>
+    {% else %}
+    <form method="post" action="/{{ mode }}" class="stack-form">
+      <input type="hidden" name="form" value="{{ form }}">
+      {% if mode == "login" %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+      <label>Username
+        <input name="username" value="{{ username or '' }}" required autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32">
+      </label>
+      {% if mode == "register" %}
+      <label>Your name
+        <input name="display_name" value="{{ display_name or '' }}" required maxlength="64" autocomplete="name">
+      </label>
+      {% endif %}
+      <label>Password
+        <input type="password" name="password" required {% if mode == "register" %}minlength="10" autocomplete="new-password"{% else %}autocomplete="current-password"{% endif %} maxlength="256">
+      </label>
+      {% if mode == "register" %}
+      <label>Password again
+        <input type="password" name="confirm" required minlength="10" autocomplete="new-password" maxlength="256">
+      </label>
+      <p class="hint">At least 10 characters. A short sentence is easier to remember than symbols.</p>
+      {% endif %}
+      <button class="btn btn-lg" type="submit">{{ "Sign in" if mode == "login" else "Create account" }}</button>
+    </form>
+    {% endif %}
+    <p class="switch">
+      {% if mode == "login" %}No account yet? <a href="/register">Create one</a>
+      {% else %}Already have an account? <a href="/login">Sign in</a>{% endif %}
+    </p>
+  </div>
+</main>
+{% endblock %}

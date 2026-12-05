@@ -1,0 +1,30 @@
+{% extends "_app.html" %}
+{% block title %}Users: OpsPilot{% endblock %}
+{% block heading %}Users{% endblock %}
+{% block content %}
+<section class="panel">
+  <p class="muted">Viewers can see everything. Approvers can also approve, reject, run fixes and ask the AI.
+    Admins can also change roles here. New accounts are <b>{{ registration }}</b>{% if registration == "open" %} (set OPSPILOT_REGISTRATION=closed to stop sign-ups){% endif %}.</p>
+  <table class="list">
+    <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Last sign-in</th></tr></thead>
+    <tbody>
+    {% for p in people %}
+      <tr>
+        <td>{{ p.display_name }}{% if p.id == user.id %} <span class="muted">(you)</span>{% endif %}</td>
+        <td><code>{{ p.username }}</code></td>
+        <td>
+          <form method="post" action="/app/users/{{ p.id }}/role" class="inline-form">
+            <input type="hidden" name="csrf" value="{{ user.csrf }}">
+            <select name="role" aria-label="Role for {{ p.username }}">
+              {% for r in ["viewer", "approver", "admin"] %}<option value="{{ r }}" {% if r == p.role %}selected{% endif %}>{{ r }}</option>{% endfor %}
+            </select>
+            <button class="btn btn-sm btn-quiet">Save</button>
+          </form>
+        </td>
+        <td class="muted">{{ (p.last_login_at | ago) if p.last_login_at else "never" }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

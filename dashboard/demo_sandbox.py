@@ -5,16 +5,19 @@ your real repository:
 
     python dashboard/demo_sandbox.py ../opspilot-sandbox --dashboard http://localhost:8080
 
-The dashboard must be started with OPSPILOT_REPO pointing at the same folder.
+The dashboard must be started with OPSPILOT_REPO pointing at the same folder, and with
+OPSPILOT_API_TOKEN set (in .env); this script sends that token to create the incident.
 Nothing is pushed anywhere: the sandbox has no remote.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -83,14 +86,24 @@ def main() -> None:
         out.write_text(json.dumps(incident, indent=1), encoding="utf-8")
         print(f"Incident written to {out}")
         return
+    sys.path.insert(0, str(REPO / "agent"))
+    from opspilot_agent import envfile
+    envfile.load(REPO / ".env")
+    token = os.environ.get("OPSPILOT_API_TOKEN")
+    if not token:
+        sys.exit("Set OPSPILOT_API_TOKEN in .env (any long random text), restart the dashboard, and run this again.")
     req = urllib.request.Request(args.dashboard.rstrip("/") + "/api/incidents", method="POST",
-                                 data=json.dumps(incident).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        created = json.load(r)
+                                 data=json.dumps(incident).encode(),
+                                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            created = json.load(r)
+    except urllib.error.HTTPError as e:
+        sys.exit(f"The dashboard said HTTP {e.code}. Is OPSPILOT_API_TOKEN the same in .env and in the running dashboard?")
     d = created["diagnosis"]
     print(f"Incident #{created['id']}: {d['verdict']}, suspect commit {d['suspect_commit']}, "
           f"confidence {d['confidence']:.0%}")
-    print(f"Open {args.dashboard.rstrip('/')}/incidents/{created['id']}, approve it, then run the revert.")
+    print(f"Open {args.dashboard.rstrip('/')}/app/incidents/{created['id']}, approve it, then run the revert.")
 
 
 if __name__ == "__main__":

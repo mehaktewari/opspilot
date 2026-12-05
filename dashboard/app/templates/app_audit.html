@@ -1,0 +1,9 @@
+{% extends "_app.html" %}
+{% block title %}Activity: OpsPilot{% endblock %}
+{% block heading %}Activity{% endblock %}
+{% block content %}
+<section class="panel">
+  <p class="muted">Every decision, policy check, fix and AI explanation, newest first. Nothing here can be edited.</p>
+  {% include "_activity.html" with context %}
+</section>
+{% endblock %}

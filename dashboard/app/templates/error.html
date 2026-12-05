@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}{{ code }}: OpsPilot{% endblock %}
+{% block body_class %}public{% endblock %}
+{% block body %}
+<header class="topbar">{% include "_brand.html" %}</header>
+<main class="auth"><div class="auth-card">
+  <h1>{{ {403: "Not allowed", 404: "Not found", 409: "Already done", 429: "Slow down"}.get(code, "Something went wrong") }}</h1>
+  <p>{{ message }}</p>
+  <p class="switch"><a href="{{ '/app' if user else '/' }}">Back to {{ "the dashboard" if user else "the start page" }}</a></p>
+</div></main>
+{% endblock %}

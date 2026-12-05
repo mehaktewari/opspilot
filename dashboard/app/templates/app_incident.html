@@ -1,0 +1,120 @@
+{% extends "_app.html" %}
+{% block title %}#{{ inc.id }} {{ inc.alert_name }}: OpsPilot{% endblock %}
+{% block heading %}<a class="crumb" href="/app">Incidents</a> / #{{ inc.id }}{% endblock %}
+{% block content %}{% set d = inc.diagnosis %}{% set approver = can(user, "approver") %}
+<div class="inc-head">
+  <h1>{{ inc.alert_name }} <span class="pill pill-{{ inc.status }}">{{ inc.status }}</span></h1>
+  <p class="muted">Alert on <b>{{ inc.service }}</b>, from {{ inc.source }}, {{ inc.created_at | when }}</p>
+</div>
+
+<div class="inc-grid">
+<div class="inc-main">
+  <section class="panel verdict-panel">
+    <h2><span class="verdict v-{{ d.verdict }}">{{ verdict_label.get(d.verdict, d.verdict) }}</span>
+      <span class="muted">{{ (d.confidence * 100) | round | int }}% confident</span></h2>
+    <p class="summary">{{ d.summary }}</p>
+    <dl class="facts">
+      <dt>Root cause</dt><dd>{{ d.root_cause_service or "not identified" }}</dd>
+      <dt>Also affected</dt><dd>{{ d.collateral_services | join(", ") or "none" }}</dd>
+      <dt>Suspect commit</dt><dd>{% if d.suspect_commit %}<code>{{ d.suspect_commit }}</code>{% else %}none{% endif %}</dd>
+      <dt>Runbook</dt><dd><code>{{ d.runbook }}</code></dd>
+    </dl>
+  </section>
+
+  <section class="panel ai-panel">
+    <h2>In plain English {% if explanation %}<span class="muted">{{ explanation.provider }}, {{ explanation.at | when }}</span>{% endif %}</h2>
+    {% if explanation and explanation.ok %}
+      <p class="ai-text">{{ explanation.text }}</p>
+      {% if explanation.sources %}<p class="muted small">Runbook sections it was given: {% for r in explanation.sources %}<code>{{ r }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+      <p class="muted small">Written by an AI from the evidence and the runbooks, then checked: no commits, numbers, commands, links or actions that are not in them. The verdict above is OpsPilot's own rule-based diagnosis.</p>
+    {% elif explanation %}
+      <p>The AI's answer was <b>not shown</b> because it failed a check:</p>
+      <ul class="reasons">{% for i in explanation.issues %}<li>{{ i }}</li>{% endfor %}</ul>
+    {% elif not ai.label %}
+      <p class="muted">{{ ai.error or "AI explanations are off. Set LLM_PROVIDER and its API key in .env, then restart." }}</p>
+    {% else %}
+      <p class="muted">Ask the AI to explain this incident from the evidence and your runbooks.</p>
+    {% endif %}
+    {% if ai.label and approver %}
+    <form method="post" action="/app/incidents/{{ inc.id }}/explain" data-busy="Asking {{ ai.label }}... this can take 30 seconds">
+      <input type="hidden" name="csrf" value="{{ user.csrf }}">
+      <button class="btn btn-sm">{{ "Explain again" if explanation else "Explain with AI" }}</button>
+    </form>
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <h2>Evidence</h2>
+    <ul class="evidence">
+    {% for e in d.evidence %}<li><span class="kind">{{ e.kind }}</span><span>{{ e.detail }}</span></li>{% endfor %}
+    </ul>
+  </section>
+</div>
+
+<aside class="inc-side">
+  <section class="panel decision">
+    <h2>Proposed fix</h2>
+    {% if d.action.kind == "git_revert" %}
+      <p>Revert commit <code>{{ d.action.target }}</code>. {{ d.action.reason[:1] | upper }}{{ d.action.reason[1:] }}.</p>
+    {% elif d.action.kind == "investigate" %}
+      <p>Investigate <b>{{ d.action.target }}</b>. {{ d.action.reason[:1] | upper }}{{ d.action.reason[1:] }}.</p>
+    {% else %}
+      <p>No action needed. {{ d.action.reason[:1] | upper }}{{ d.action.reason[1:] }}.</p>
+    {% endif %}
+
+    {% if inc.status == "open" %}
+      {% if approver %}
+      <form method="post" class="decide">
+        <input type="hidden" name="csrf" value="{{ user.csrf }}">
+        <label>Note for the record (optional)<input name="note" maxlength="500" placeholder="Why you decided this"></label>
+        <div class="row">
+          <button class="btn btn-go" formaction="/app/incidents/{{ inc.id }}/approve">Approve</button>
+          <button class="btn btn-stop" formaction="/app/incidents/{{ inc.id }}/reject">Reject</button>
+        </div>
+        <p class="muted small">You approve as <b>{{ user.username }}</b>. Approving does not change anything by itself.</p>
+      </form>
+      {% else %}<p class="muted">An approver decides this one.</p>{% endif %}
+    {% elif inc.status == "fixed" %}
+      <p class="ok">Fixed: OpsPilot reverted <code>{{ d.action.target }}</code>. The activity below has the new commit.</p>
+    {% endif %}
+  </section>
+
+  {% if safety %}
+  <section class="panel safety {{ 'allow' if safety.allow else 'deny' }}">
+    <h2>Policy check</h2>
+    {% if safety.allow %}<p class="ok">policies/execute.rego allows this revert.</p>
+    {% else %}<p>policies/execute.rego blocks this revert:</p>
+      <ul class="reasons">{% for r in safety.reasons %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
+    <dl class="facts">
+      <dt>Repository</dt><dd>{% if safety.repo %}<code>{{ safety.repo }}</code>{% else %}not set (OPSPILOT_REPO){% endif %}</dd>
+      {% if safety.commit.exists %}
+      <dt>Commit</dt><dd><code>{{ safety.commit.sha[:12] }}</code> {{ safety.commit.subject }}</dd>
+      <dt>Files</dt><dd>{% for f in safety.commit.files %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</dd>
+      {% endif %}
+      <dt>Afterwards</dt><dd>{{ "git push" if safety.push else "commit locally, no push" }}</dd>
+    </dl>
+    {% if safety.allow and approver %}
+    <form method="post" action="/app/incidents/{{ inc.id }}/execute" data-confirm="Revert {{ d.action.target }} now? This makes a commit in {{ safety.repo }}.">
+      <input type="hidden" name="csrf" value="{{ user.csrf }}">
+      <button class="btn btn-go">Run the revert</button>
+      <p class="muted small">The policy is checked again when you press it.</p>
+    </form>
+    {% elif not safety.allow %}
+    <p class="muted small">To apply it by hand instead: <code>git revert --no-edit {{ d.action.target }} &amp;&amp; git push</code></p>
+    {% endif %}
+  </section>
+  {% endif %}
+</aside>
+</div>
+
+<section class="panel">
+  <h2>What happened to this incident</h2>
+  {% set rows = audit %}
+  <table class="audit">
+    {% for a in rows %}
+    <tr><td class="muted when">{{ a.at | when }}</td><td><b>{{ a.actor }}</b></td>
+      <td><span class="act act-{{ a.action }}">{{ a.action | replace("_", " ") }}</span></td><td class="audit-note">{{ a.note }}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% endblock %}

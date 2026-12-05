@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block body_class %}in-app{% endblock %}
+{% block body %}
+<div class="shell">
+  <aside class="sidebar">
+    {% include "_brand.html" %}
+    <nav class="side-nav" aria-label="Main">
+      <a href="/app" {% if page == "home" %}aria-current="page"{% endif %}>Incidents</a>
+      <a href="/app/audit" {% if page == "audit" %}aria-current="page"{% endif %}>Activity</a>
+      {% if can(user, "admin") %}<a href="/app/users" {% if page == "users" %}aria-current="page"{% endif %}>Users</a>{% endif %}
+      <a href="/api/docs">API</a>
+    </nav>
+    <div class="side-ai">AI explanations<br><b>{{ ai.label or "off" }}</b></div>
+  </aside>
+  <div class="main-col">
+    <header class="appbar">
+      <div class="appbar-title">{% block heading %}{% endblock %}</div>
+      <div class="me">
+        <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch light or dark theme"></button>
+        <span class="who"><b>{{ user.display_name }}</b><span class="role role-{{ user.role }}">{{ user.role }}</span></span>
+        <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ user.csrf }}"><button class="btn btn-quiet btn-sm">Sign out</button></form>
+      </div>
+    </header>
+    <main class="content">
+      {% if user.role == "viewer" %}<p class="banner">You can see everything. To approve or run fixes, ask an admin to make you an approver.</p>{% endif %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</div>
+{% endblock %}

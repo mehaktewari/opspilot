@@ -1,0 +1,11 @@
+{% set rows = activity if activity is defined else rows %}
+{% if rows %}
+<table class="audit">
+  {% for a in rows %}
+  <tr><td class="muted when">{{ a.at | when }}</td><td><b>{{ a.actor }}</b></td>
+    <td><span class="act act-{{ a.action }}">{{ a.action | replace("_", " ") }}</span></td>
+    <td><a href="/app/incidents/{{ a.incident_id }}">#{{ a.incident_id }}</a> {{ a.service }}</td>
+    <td class="audit-note">{{ a.note }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}<p class="muted">Nothing has happened yet.</p>{% endif %}
