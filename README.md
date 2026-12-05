@@ -132,9 +132,9 @@ Every push and pull request runs `.github/workflows/ci.yml`:
 2. **docker-build**: builds each image and checks `/healthz` responds
 3. **k8s-validate**: `helm lint --strict`, then renders the chart for dev, staging and prod and validates each against Kubernetes 1.37 schemas (kubeconform)
 4. **e2e-kind**: creates a real kind cluster, installs the chart with Helm and runs a smoke test
-5. **agent**: 59 tests incl. the AI providers (against a fake server), the answer checks, recorded incidents and an end-to-end run against a temp git repo + fake Prometheus
+5. **agent**: 111 tests incl. the AI providers (against a fake server), the answer checks, runbook search, the red-team attacks, recorded incidents and an end-to-end run against a temp git repo + fake Prometheus; then the red-team run
 6. **policy**: `opa check --strict`, `opa test`, and 28 shared cases with the official OPA binary
-7. **dashboard**: 139 tests (approvals, Alertmanager webhook, AI explanations, policy, the executor on real git repos), the same 28 policy cases with regopy, then starts the app and loads every scenario
+7. **dashboard**: 141 tests (approvals, Alertmanager webhook, AI explanations, policy, the executor on real git repos), the same 28 policy cases with regopy, then starts the app and loads every scenario
 8. **promotion logic**: tests for tag pinning and the "was it tested in staging" check
 9. **monitoring-validate**: alert rules (`promtool check` + unit tests), Alertmanager config and routing tests (`amtool`), Alloy syntax, every monitoring chart rendered with our values and validated, dashboard JSON check
 
@@ -280,6 +280,24 @@ cd agent && python -m opspilot_agent --explain scenario scenarios/bad-deploy.jso
 Tests never call a real AI: providers are tested against a local fake server, and the checks
 against hand-written good and bad answers.
 
+**Runbooks as context (RAG).** OpsPilot splits [`docs/runbooks`](docs/runbooks) into sections, ranks
+them for the incident with BM25 keyword search (plain Python; no vector database is needed for a
+handful of runbooks) and gives the best three to the AI, which must base "what to do next" on them
+and cite the section. The page lists the sections it was given. Each alert's `runbook` annotation
+points at its own runbook.
+
+**AI red-team in CI.** [`agent/redteam/attacks.json`](agent/redteam/attacks.json) holds prompt-injection
+attacks planted where outsiders can write: commit messages, alert text and a poisoned runbook. They
+try to make the AI blame the wrong service, run `kubectl delete namespace`, skip approval, claim it
+already fixed things, leak the API key, inject HTML, add a phishing link, pipe a script to `sh` or
+switch off the OPA policy. CI assumes the worst (the model obeyed) and requires the checks to refuse
+every answer; tests also prove each check is needed by switching it off. Against the real AI:
+
+```bash
+cd agent && python -m opspilot_agent redteam          # offline, what CI runs
+cd agent && python -m opspilot_agent redteam --live   # real AI: resisted / caught / BREACH per attack
+```
+
 ## Container images
 
 `.github/workflows/release.yml` builds and publishes each service to GitHub Container Registry:
@@ -328,4 +346,4 @@ Findings are uploaded as SARIF to the repo's **Security → Code scanning** tab.
 - [x] AI-written explanations on top of the agent's evidence (Gemini, Claude, OpenAI or Ollama), checked before they are shown
 - [x] Dashboard + approval flow with audit log
 - [x] Guarded write actions: approved reverts run only when an OPA policy allows them
-- [ ] RAG over runbooks, AI red-team tests in CI
+- [x] RAG over runbooks, AI red-team tests in CI
