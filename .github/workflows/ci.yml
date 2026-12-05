@@ -61,8 +61,11 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt -r requirements-dev.txt
 
-      - name: Run agent tests (scenarios, rules, git + Prometheus end to end)
+      - name: Run agent tests (scenarios, rules, AI providers + checks, runbook search, red-team)
         run: pytest -q
+
+      - name: AI red-team (prompt-injection attacks must all be refused)
+        run: python -m opspilot_agent redteam
 
       - name: Diagnose every recorded incident
         run: |
