@@ -4,7 +4,7 @@
     LLM_MODEL    = optional, overrides the default model below
     GEMINI_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY   (ollama and fake need no key)
     LLM_BASE_URL = optional, e.g. an Ollama on another machine, or a test server
-    LLM_TIMEOUT  = seconds, default 30
+    LLM_TIMEOUT  = seconds, default 60
 
 Keys are sent in headers only (never in URLs) and never appear in error messages.
 """
@@ -19,7 +19,7 @@ from dataclasses import dataclass
 PROVIDERS = ("gemini", "claude", "openai", "ollama", "fake")
 
 DEFAULT_MODELS = {
-    "gemini": "gemini-3.8-flash",      # has a free tier in Google AI Studio
+    "gemini": "gemini-3.6-flash",      # free tier in Google AI Studio; answers in ~10-30s
     "claude": "claude-haiku-5-5",
     "openai": "gpt-5.4-mini",
     "ollama": "llama3.2:3b",           # small enough for an 8 GB laptop
@@ -45,7 +45,7 @@ class LLMConfig:
     model: str
     api_key: str = ""
     base_url: str = ""
-    timeout: float = 30.0
+    timeout: float = 60.0
 
     def __repr__(self) -> str:  # never print the key
         return f"LLMConfig(provider={self.provider!r}, model={self.model!r}, base_url={self.base_url!r})"
@@ -68,7 +68,7 @@ def from_env(env: dict | None = None) -> LLMConfig | None:
         raise LLMError(f"LLM_PROVIDER={provider} needs {KEY_VARS[provider]} (put it in .env)")
     return LLMConfig(provider, (env.get("LLM_MODEL") or DEFAULT_MODELS[provider]).strip(), key,
                      (env.get("LLM_BASE_URL") or DEFAULT_URLS[provider]).rstrip("/"),
-                     float(env.get("LLM_TIMEOUT") or 30))
+                     float(env.get("LLM_TIMEOUT") or 60))
 
 
 def _post(cfg: LLMConfig, url: str, body: dict, headers: dict) -> dict:
@@ -83,6 +83,9 @@ def _post(cfg: LLMConfig, url: str, body: dict, headers: dict) -> dict:
                 429: "rate limit or free-tier quota reached, try again later"}.get(e.code, "")
         raise LLMError(f"{cfg.provider} returned HTTP {e.code}{': ' + hint if hint else ''}") from None
     except (urllib.error.URLError, TimeoutError, OSError) as e:
+        if isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError):
+            raise LLMError(f"{cfg.provider} took longer than {cfg.timeout:g}s "
+                           "(raise LLM_TIMEOUT in .env, or pick a faster LLM_MODEL)") from None
         raise LLMError(f"could not reach {cfg.provider} ({type(e).__name__})") from None
     except ValueError:
         raise LLMError(f"{cfg.provider} returned something that is not JSON") from None

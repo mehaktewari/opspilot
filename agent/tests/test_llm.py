@@ -69,7 +69,7 @@ def test_each_provider_request_and_answer(server, provider):
     body = json.dumps(r["json"])
     assert "SYSTEM TEXT" in body and "USER TEXT" in body
     if provider == "gemini":
-        assert r["path"] == "/v1beta/models/gemini-3.8-flash:generateContent"
+        assert r["path"] == "/v1beta/models/gemini-3.6-flash:generateContent"
         assert h["x-goog-api-key"] == "sk-test-SECRET"
         assert r["json"]["generationConfig"]["maxOutputTokens"] == 123
     elif provider == "claude":
@@ -113,7 +113,7 @@ def test_config_from_env():
     assert llm.from_env({}) is None
     assert llm.from_env({"LLM_PROVIDER": "none"}) is None
     c = llm.from_env({"LLM_PROVIDER": "Gemini", "GEMINI_API_KEY": " k "})
-    assert (c.provider, c.model, c.api_key) == ("gemini", "gemini-3.8-flash", "k")
+    assert (c.provider, c.model, c.api_key, c.timeout) == ("gemini", "gemini-3.6-flash", "k", 60)
     assert llm.from_env({"LLM_PROVIDER": "ollama"}).base_url == "http://localhost:11434"
     assert llm.from_env({"LLM_PROVIDER": "openai", "OPENAI_API_KEY": "k", "LLM_MODEL": "gpt-x"}).model == "gpt-x"
     with pytest.raises(llm.LLMError, match="needs ANTHROPIC_API_KEY"):
@@ -125,3 +125,21 @@ def test_config_from_env():
 def test_key_never_in_repr():
     c = llm.LLMConfig("gemini", "m", "sk-test-SECRET", "u")
     assert "SECRET" not in repr(c) and "SECRET" not in str(c)
+
+
+def test_slow_answer_says_so():
+    import time
+    s = Server(body=ANSWERS["ollama"])
+    orig = s.httpd.RequestHandlerClass.do_POST
+
+    def slow(self):
+        time.sleep(1.5)
+        orig(self)
+    s.httpd.RequestHandlerClass.do_POST = slow
+    try:
+        c = llm.LLMConfig("ollama", "m", "", s.url, 0.5)
+        with pytest.raises(llm.LLMError) as e:
+            llm.complete(c, "s", "u")
+        assert "took longer than 0.5s" in str(e.value) and "LLM_TIMEOUT" in str(e.value)
+    finally:
+        s.close()

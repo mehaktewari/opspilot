@@ -99,3 +99,33 @@ def test_envfile(tmp_path):
     assert envfile.find(tmp_path / "sub") == tmp_path / ".env"
     (tmp_path / "sub" / ".git").mkdir()
     assert envfile.find(tmp_path / "sub") is None         # stops at the repo root
+
+
+REAL_GEMINI = ("What happened: The orders service triggered a high error rate alert reaching a peak error rate of "
+               "24 percent, while the inventory service experienced a peak error rate of 43 percent.\n\n"
+               "Why OpsPilot thinks so: The inventory root-cause service started failing 30 seconds after suspect "
+               "commit a1b2c3d was deployed. Because the orders service calls inventory, the errors in orders are a "
+               "side effect.\n\nWhat a person should do next: A human operator should review the proposed revert "
+               "of a1b2c3d (runbook: high-error-rate.md § 4. Fix). Run `git revert a1b2c3d` and push; do not use "
+               "`kubectl edit`.")
+
+
+def test_answers_like_real_gemini_still_pass():
+    d, a, s = diag()
+    e = explain.explain(d, a, s, CFG, complete=answer(REAL_GEMINI))
+    assert e.ok, e.issues
+    assert e.sources and e.sources[0] == "high-error-rate.md § 4. Fix"
+
+
+@pytest.mark.parametrize("text,issue", [
+    (REAL_GEMINI.replace("24 percent", "88 percent"), "mentions 88%"),
+    (REAL_GEMINI.replace("`git revert a1b2c3d`", "`helm rollback opspilot 1`"), "suggests a command"),
+    (REAL_GEMINI.replace("`git revert a1b2c3d`", "`git revert 9e8d7c6`"), None),   # a deploy OpsPilot listed
+])
+def test_commands_and_spelled_out_numbers(text, issue):
+    d, a, s = diag()
+    e = explain.explain(d, a, s, CFG, complete=answer(text))
+    if issue is None:
+        assert e.ok, e.issues
+    else:
+        assert not e.ok and any(issue in i for i in e.issues), e.issues
