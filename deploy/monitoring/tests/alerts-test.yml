@@ -57,3 +57,4 @@ tests:
             exp_annotations:
               summary: "Prometheus cannot scrape inventory-abc"
               description: "inventory-abc in opspilot has not answered /metrics for 1 minute."
+              runbook: docs/runbooks/target-down.md
