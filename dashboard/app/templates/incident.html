@@ -21,7 +21,8 @@
   <h2>AI explanation {% if explanation %}<span class="conf">{{ explanation.provider }} &middot; {{ explanation.at | when }}</span>{% endif %}</h2>
   {% if explanation and explanation.ok %}
     <p class="ai-text">{{ explanation.text }}</p>
-    <p class="sub">Written by an AI from the evidence below and checked: no commits, numbers or actions that are not in the evidence. The decision above is OpsPilot's rule-based diagnosis, not the AI's.</p>
+    {% if explanation.sources %}<p class="sub">Runbook sections it was given: {% for r in explanation.sources %}<code>{{ r }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+    <p class="sub">Written by an AI from the evidence below and the runbooks, then checked: no commits, numbers, commands, links or actions that are not in them. The decision above is OpsPilot's rule-based diagnosis, not the AI's.</p>
   {% elif explanation %}
     <p>The AI's answer was <b>not shown</b> because it failed a check:</p>
     <ul class="reasons">{% for i in explanation.issues %}<li>{{ i }}</li>{% endfor %}</ul>

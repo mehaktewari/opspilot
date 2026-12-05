@@ -15,6 +15,7 @@ happens when policies/execute.rego allows it (see app/executor.py). Every attemp
 from __future__ import annotations
 
 import hmac
+import logging
 import os
 import sqlite3
 import re
@@ -70,6 +71,8 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.globals["verdict_label"] = VERDICT_LABEL
     templates.env.globals["ai"] = {"label": llm_config.label if llm_config else None, "error": llm_error}
+    app.state.ai_status = (f"on ({llm_config.label}, timeout {llm_config.timeout:g}s)" if llm_config
+                           else f"off ({llm_error})" if llm_error else "off (set LLM_PROVIDER in .env)")
     templates.env.filters["ago"] = _ago
     templates.env.filters["when"] = lambda t: time.strftime("%d %b %H:%M:%S", time.localtime(t))
 
@@ -205,7 +208,7 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
         if last and time.time() - last["at"] < 20:
             raise HTTPException(429, "just explained; wait a few seconds")
         e = ai.explain(inc["diagnosis"], inc["alert_name"], inc["service"], llm_config)
-        store.add_explanation(iid, e.provider, e.ok, e.text, e.issues)
+        store.add_explanation(iid, e.provider, e.ok, e.text, e.issues, e.sources)
         return store.explanation(iid)
 
     @app.post("/incidents/{iid}/explain")
@@ -278,3 +281,5 @@ def _ago(t: float) -> str:
 # Keys and settings for your machine live in the git-ignored .env file at the repo root.
 envfile.load(REPO / ".env")
 app = create_app()
+logging.getLogger("uvicorn.error").info(
+    "OpsPilot dashboard: AI explanations %s", app.state.ai_status)

@@ -47,6 +47,9 @@ class Store:
             incident_id INTEGER NOT NULL REFERENCES incidents(id),
             at REAL NOT NULL, provider TEXT NOT NULL, ok INTEGER NOT NULL,
             text TEXT NOT NULL, issues TEXT NOT NULL)""")
+        # Added in Step 16: the runbook sections the AI was given.
+        if "sources" not in {r["name"] for r in self.db.execute("PRAGMA table_info(explanations)")}:
+            self.db.execute("ALTER TABLE explanations ADD COLUMN sources TEXT NOT NULL DEFAULT '[]'")
 
     def add_incident(self, incident: Incident, diagnosis: Diagnosis, source: str,
                      alert_key: str | None = None) -> int:
@@ -117,10 +120,12 @@ class Store:
         r = self.db.execute("SELECT * FROM incidents WHERE alert_key = ?", (alert_key,)).fetchone()
         return self._row(r) if r else None
 
-    def add_explanation(self, iid: int, provider: str, ok: bool, text: str, issues: list[str]) -> None:
+    def add_explanation(self, iid: int, provider: str, ok: bool, text: str, issues: list[str],
+                        sources: list[str] | None = None) -> None:
         with self._lock, self.db:
-            self.db.execute("INSERT INTO explanations (incident_id, at, provider, ok, text, issues) VALUES (?, ?, ?, ?, ?, ?)",
-                            (iid, time.time(), provider, int(ok), text, json.dumps(issues)))
+            self.db.execute("INSERT INTO explanations (incident_id, at, provider, ok, text, issues, sources) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            (iid, time.time(), provider, int(ok), text, json.dumps(issues), json.dumps(sources or [])))
             self.db.execute("INSERT INTO audit (incident_id, at, actor, action, note) VALUES (?, ?, ?, ?, ?)",
                             (iid, time.time(), "opspilot-llm", "explained" if ok else "explanation_refused",
                              provider + ("" if ok else ": " + "; ".join(issues))[:400]))
@@ -131,5 +136,5 @@ class Store:
         if not r:
             return None
         d = dict(r)
-        d["ok"], d["issues"] = bool(d["ok"]), json.loads(d["issues"])
+        d["ok"], d["issues"], d["sources"] = bool(d["ok"]), json.loads(d["issues"]), json.loads(d["sources"])
         return d

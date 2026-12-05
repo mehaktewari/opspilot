@@ -42,9 +42,11 @@ def test_explain_shows_checked_text_and_is_audited():
         assert r.status_code == 303
         got = c.get(f"/api/incidents/{iid}").json()
         assert got["explanation"]["ok"] and "a1b2c3d" in got["explanation"]["text"]
+        assert got["explanation"]["sources"][0] == "high-error-rate.md § 4. Fix"
         assert got["audit"][-1]["actor"] == "opspilot-llm" and got["audit"][-1]["action"] == "explained"
         page = c.get(f"/incidents/{iid}").text
         assert "Explain again" in page and "fake/fake" in page
+        assert "Runbook sections it was given" in page and "high-error-rate.md § 4. Fix" in page
         assert c.post(f"/api/incidents/{iid}/explain").status_code == 429     # not twice in a row
 
 
@@ -95,3 +97,22 @@ def test_misconfigured_provider_does_not_crash(monkeypatch):
 def test_unknown_incident(iid):
     with client(llm.LLMConfig("fake", "fake")) as c:
         assert c.post(f"/api/incidents/{iid}/explain").status_code == 404
+
+
+def test_startup_status_line():
+    with client(llm.LLMConfig("gemini", "gemini-3.6-flash", "k", "http://unused", 60)) as c:
+        assert c.app.state.ai_status == "on (gemini/gemini-3.6-flash, timeout 60s)"
+    with client(None) as c:
+        assert c.app.state.ai_status.startswith("off")
+
+
+def test_step15_database_is_upgraded(tmp_path):
+    db = tmp_path / "old.db"
+    s = Store(str(db))
+    s.db.execute("DROP TABLE explanations")
+    s.db.execute("""CREATE TABLE explanations (id INTEGER PRIMARY KEY AUTOINCREMENT, incident_id INTEGER NOT NULL,
+                    at REAL NOT NULL, provider TEXT NOT NULL, ok INTEGER NOT NULL, text TEXT NOT NULL, issues TEXT NOT NULL)""")
+    s.db.execute("INSERT INTO explanations (incident_id, at, provider, ok, text, issues) VALUES (1, 1, 'p', 1, 't', '[]')")
+    s.db.commit()
+    s.db.close()
+    assert Store(str(db)).explanation(1)["sources"] == []
