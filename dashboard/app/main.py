@@ -6,33 +6,40 @@ Signed in: /app                  dashboard: summary, incidents (search and filte
           /app/incidents/{id}    diagnosis, AI explanation, approve / reject, safety check, run the fix
           /app/audit             everything everyone did
           /app/users             admins: who can approve
+          /app/account           your account; link Slack with a one-time code
 API:      GET  /api/me, /api/incidents, /api/incidents/{id}
           POST /api/incidents                 {"scenario": "bad-deploy"} or a full incident JSON
           POST /api/incidents/{id}/decision   {"approve": true, "note": ""}
           POST /api/incidents/{id}/execute    run the approved fix (policy-checked)
           POST /api/incidents/{id}/explain    ask the configured AI
           POST /api/alertmanager              Alertmanager webhook (ALERTMANAGER_TOKEN)
+          POST /api/slack/actions             Slack buttons, HTTP mode (signed with SLACK_SIGNING_SECRET)
   API calls use the signed-in session (with an X-CSRF-Token header for POSTs), or
   "Authorization: Bearer <OPSPILOT_API_TOKEN>" for scripts, which may only read and create incidents.
 
 Roles: viewer reads; approver approves, rejects, runs fixes and asks the AI; admin also manages users.
 Every action is recorded in the audit log under the signed-in username.
+Slack (slack.py): new incidents are posted with Approve / Reject buttons; a press counts as the
+OpsPilot user that Slack account is linked to, with that user's role.
 """
 from __future__ import annotations
 
 import hmac
+import json
 import logging
 import os
 import re
 import secrets
 import sqlite3
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import parse_qs
 from urllib.parse import quote
 
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -41,7 +48,7 @@ from opspilot_agent import envfile, explain as ai, llm, runbooks
 from opspilot_agent.analyzer import diagnose
 from opspilot_agent.scenario import load as load_scenario, parse as parse_scenario
 
-from . import alerts, auth, executor
+from . import alerts, auth, executor, slack
 from .alerts import AlertSettings
 from .executor import Settings
 from .store import Store
@@ -71,7 +78,8 @@ class NeedLogin(Exception):
 def create_app(store: Store | None = None, scenarios_dir: Path | None = None, seed: bool | None = None,
                settings: Settings | None = None, alert_settings: AlertSettings | None = None,
                llm_config: "llm.LLMConfig | None | str" = "env", api_token: str | None = "env",
-               registration: str | None = None) -> FastAPI:
+               registration: str | None = None, slack_settings: "slack.SlackSettings | None | str" = "env",
+               slack_transport=None, slack_sync: bool = False, slack_socket: bool = True) -> FastAPI:
     store = store or Store(os.environ.get("DASHBOARD_DB", "opspilot-dashboard.db"))
     settings = settings or Settings.from_env()
     alert_settings = alert_settings or AlertSettings.from_env()
@@ -86,7 +94,34 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
     registration = (registration or os.environ.get("OPSPILOT_REGISTRATION") or "open").lower()
     throttle = auth.LoginThrottle()
     scenarios_dir = scenarios_dir or Path(os.environ.get("SCENARIOS_DIR", REPO / "agent" / "scenarios"))
-    app = FastAPI(title="OpsPilot", docs_url="/api/docs", redoc_url=None)
+    slack_error = None
+    if slack_settings == "env":
+        try:
+            slack_settings = slack.SlackSettings.from_env()
+        except slack.SlackConfigError as e:      # misconfigured: keep running without Slack, say why
+            slack_settings, slack_error = None, str(e)
+    slack_settings = slack_settings if slack_settings and slack_settings.enabled else None
+    notifier = bridge = None
+    if slack_settings:
+        notifier = slack.Notifier(slack_settings, store, slack.SlackClient(slack_settings, slack_transport),
+                                  sync=slack_sync)
+    slack_status = (f"on (channel {slack_settings.channel}; buttons: {slack_settings.mode})" if slack_settings
+                    else f"off ({slack_error})" if slack_error else "off (set SLACK_BOT_TOKEN and SLACK_CHANNEL)")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        socket = None
+        if bridge and slack_settings.app_token and slack_socket:
+            try:
+                socket = await run_in_threadpool(slack.start_socket_mode, slack_settings, bridge)
+            except Exception as e:  # noqa: BLE001 (a bad token must not stop the web app)
+                logging.getLogger("uvicorn.error").error("Slack Socket Mode did not connect: %s", e)
+        yield
+        if socket:
+            socket.close()
+
+    app = FastAPI(title="OpsPilot", docs_url="/api/docs", redoc_url=None, lifespan=lifespan)
+    app.state.slack_status = slack_status
     app.state.store = store
     app.state.settings = settings
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -200,11 +235,27 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
         if len(note) > 500:
             raise HTTPException(400, "Note: at most 500 characters.")
         try:
-            return store.decide(iid, user["username"], approve, note)
+            out = store.decide(iid, user["username"], approve, note)
         except ValueError:
             raise HTTPException(409, "this incident is not open (already decided, or nothing to approve)")
+        changed(iid)
+        return out
+
+    def changed(iid: int) -> None:
+        if notifier:
+            notifier.changed(iid)
+
+    def created(iid: int) -> None:
+        if notifier:
+            notifier.new(iid)
 
     def execute(iid: int, user: dict) -> tuple[int, dict]:
+        try:
+            return run_fix(iid, user)
+        finally:
+            changed(iid)
+
+    def run_fix(iid: int, user: dict) -> tuple[int, dict]:
         inc = get_or_404(iid)
         requested_by = user["username"]
         out = executor.run(inc, store.approver(iid), requested_by, settings)
@@ -225,6 +276,9 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
             return 403, _result(out, store.get(iid))
         store.record(iid, "opspilot-executor", "failed", f"{who}: " + "; ".join(out.notes))
         return 500, _result(out, store.get(iid))
+
+    if notifier:
+        bridge = slack.Bridge(slack_settings, store, notifier, decide, execute, auth.LoginThrottle())
 
     def incident_context(iid: int) -> dict:
         inc = get_or_404(iid)
@@ -395,7 +449,45 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
     def users_page(request: Request):
         user = page_user(request, "admin")
         return render(request, "app_users.html", {"page": "users", "people": store.users(),
-                                                  "registration": registration}, user=user)
+                                                  "registration": registration, "slack_status": slack_status,
+                                                  "slack_error": notifier.last_error if notifier else None},
+                      user=user)
+
+    @app.post("/app/users/{uid}/slack/unlink")
+    def admin_unlink_slack(request: Request, uid: int, csrf: str = Form("")):
+        form_user(request, csrf, "admin")
+        if not store.user(uid):
+            raise HTTPException(404, "No such user.")
+        store.unlink_slack(uid)
+        return RedirectResponse("/app/users", status_code=303)
+
+    def account(request: Request, user: dict, code: str | None = None):
+        me = store.user(user["id"])
+        return render(request, "app_account.html", {"page": "account", "me": me, "code": code,
+                                                    "slack_on": bool(slack_settings),
+                                                    "slack_status": slack_status,
+                                                    "code_minutes": slack.CODE_TTL // 60}, user=user)
+
+    @app.get("/app/account", response_class=HTMLResponse)
+    def account_page(request: Request):
+        return account(request, page_user(request))
+
+    @app.post("/app/account/slack-code", response_class=HTMLResponse)
+    def slack_code(request: Request, csrf: str = Form("")):
+        user = form_user(request, csrf, "viewer")
+        if not slack_settings:
+            raise HTTPException(409, "Slack is not set up on this OpsPilot (see docs/slack.md).")
+        if store.user(user["id"])["slack_id"]:
+            raise HTTPException(409, "Your Slack account is already linked. Unlink it first to link another.")
+        code = slack.new_code()
+        store.new_slack_code(user["id"], slack.code_hash(code), slack.CODE_TTL)
+        return account(request, user, code)   # shown once, never put in a URL
+
+    @app.post("/app/account/slack/unlink")
+    def unlink_slack(request: Request, csrf: str = Form("")):
+        user = form_user(request, csrf, "viewer")
+        store.unlink_slack(user["id"])
+        return RedirectResponse("/app/account", status_code=303)
 
     @app.post("/app/users/{uid}/role")
     def set_role(request: Request, uid: int, role: str = Form(""), csrf: str = Form("")):
@@ -430,12 +522,14 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
         body = await request.json()
         if isinstance(body, dict) and set(body) == {"scenario"}:
             iid = add_from_scenario(str(body["scenario"]))
+            created(iid)
         else:
             try:
                 incident, _ = parse_scenario(body)
             except (KeyError, TypeError, ValueError) as e:
                 raise HTTPException(400, f"invalid incident: {e}")
             iid = store.add_incident(incident, diagnose(incident), "api")
+        created(iid)
         return {"id": iid, **store.get(iid)}
 
     @app.post("/api/incidents/{iid}/decision")
@@ -476,6 +570,7 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
             if a["status"] == "resolved":
                 if existing and not any(x["action"] == "resolved" for x in store.audit(existing["id"])):
                     store.record(existing["id"], "alertmanager", "resolved", "the alert stopped firing")
+                    changed(existing["id"])
                     out["resolved"] += 1
                 continue
             if existing:
@@ -486,10 +581,32 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
                 continue
             incident, diagnosis = alerts.build(a, alert_settings)
             try:
-                out["created"].append(store.add_incident(incident, diagnosis, "alertmanager", alert_key=k))
+                iid = store.add_incident(incident, diagnosis, "alertmanager", alert_key=k)
             except sqlite3.IntegrityError:   # the same alert arrived twice at the same moment
                 out["duplicates"] += 1
+                continue
+            out["created"].append(iid)
+            created(iid)
         return out
+
+    @app.post("/api/slack/actions")
+    async def slack_actions(request: Request):
+        """Slack's Interactivity Request URL (HTTP mode). Every request must be signed and recent."""
+        if not (bridge and slack_settings.signing_secret):
+            raise HTTPException(404, "Slack HTTP mode is off (set SLACK_SIGNING_SECRET)")
+        body = await request.body()
+        if len(body) > slack.MAX_BODY or not slack.verify_signature(
+                slack_settings.signing_secret, request.headers.get("x-slack-request-timestamp"),
+                request.headers.get("x-slack-signature"), body):
+            raise HTTPException(401, "bad or old Slack signature")
+        try:
+            payload = json.loads(parse_qs(body.decode())["payload"][0])
+        except (KeyError, IndexError, ValueError, UnicodeDecodeError):
+            raise HTTPException(400, "expected a Slack interaction payload")
+        if not isinstance(payload, dict):
+            raise HTTPException(400, "expected a Slack interaction payload")
+        answer = await run_in_threadpool(bridge.handle, payload)
+        return JSONResponse(answer) if answer else Response(status_code=200)
 
     return app
 
@@ -512,5 +629,5 @@ def _ago(t: float) -> str:
 envfile.load(REPO / ".env")
 app = create_app()
 logging.getLogger("uvicorn.error").info(
-    "OpsPilot dashboard: AI explanations %s; API token %s", app.state.ai_status,
-    "set" if os.environ.get("OPSPILOT_API_TOKEN") else "not set (scripts must sign in)")
+    "OpsPilot dashboard: AI explanations %s; API token %s; Slack %s", app.state.ai_status,
+    "set" if os.environ.get("OPSPILOT_API_TOKEN") else "not set (scripts must sign in)", app.state.slack_status)

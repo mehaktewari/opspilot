@@ -5,8 +5,9 @@
 <section class="panel">
   <p class="muted">Viewers can see everything. Approvers can also approve, reject, run fixes and ask the AI.
     Admins can also change roles here. New accounts are <b>{{ registration }}</b>{% if registration == "open" %} (set OPSPILOT_REGISTRATION=closed to stop sign-ups){% endif %}.</p>
+  <p class="muted">Slack: <b>{{ slack_status }}</b>{% if slack_error %}. <span class="err">Last Slack error: {{ slack_error }}</span>{% endif %}</p>
   <table class="list">
-    <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Last sign-in</th></tr></thead>
+    <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Slack</th><th>Last sign-in</th></tr></thead>
     <tbody>
     {% for p in people %}
       <tr>
@@ -21,6 +22,11 @@
             <button class="btn btn-sm btn-quiet">Save</button>
           </form>
         </td>
+        <td>{% if p.slack_id %}
+          <form method="post" action="/app/users/{{ p.id }}/slack/unlink" class="inline-form" data-confirm="Unlink Slack from {{ p.username }}? Their Slack buttons stop working until they link again.">
+            <input type="hidden" name="csrf" value="{{ user.csrf }}">
+            <code>{{ p.slack_id.split(":")[1] }}</code> <button class="btn btn-sm btn-quiet">Unlink</button>
+          </form>{% else %}<span class="muted">not linked</span>{% endif %}</td>
         <td class="muted">{{ (p.last_login_at | ago) if p.last_login_at else "never" }}</td>
       </tr>
     {% endfor %}

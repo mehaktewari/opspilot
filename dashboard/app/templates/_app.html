@@ -8,6 +8,7 @@
       <a href="/app" {% if page == "home" %}aria-current="page"{% endif %}>Incidents</a>
       <a href="/app/audit" {% if page == "audit" %}aria-current="page"{% endif %}>Activity</a>
       {% if can(user, "admin") %}<a href="/app/users" {% if page == "users" %}aria-current="page"{% endif %}>Users</a>{% endif %}
+      <a href="/app/account" {% if page == "account" %}aria-current="page"{% endif %}>Account</a>
       <a href="/api/docs">API</a>
     </nav>
     <div class="side-ai">AI explanations<br><b>{{ ai.label or "off" }}</b></div>

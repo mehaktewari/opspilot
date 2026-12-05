@@ -211,3 +211,10 @@ table { width: 100%; border-collapse: collapse; }
   .bars a { grid-template-columns: 7rem 1fr 1.6rem; }
 }
 @media (max-width: 480px) { .top-links a[href="/login"] { display: none; } }
+
+/* Account: the Slack link code (Step 18) */
+.err { color: var(--red); font-weight: 600; }
+.link-code { font: 700 1.6rem/1.2 var(--mono); letter-spacing: .08em;
+  padding: .6rem .9rem; border: 2px dashed var(--teal); border-radius: 8px; display: inline-block;
+  user-select: all; margin: .2rem 0 .6rem; }
+.slack-panel form { margin: .4rem 0; }

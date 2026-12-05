@@ -1,0 +1,39 @@
+{% extends "_app.html" %}
+{% block title %}Account: OpsPilot{% endblock %}
+{% block heading %}Account{% endblock %}
+{% block content %}
+<div class="grid-2">
+  <section class="panel">
+    <h2>You</h2>
+    <dl class="facts">
+      <dt>Name</dt><dd>{{ me.display_name }}</dd>
+      <dt>Username</dt><dd><code>{{ me.username }}</code></dd>
+      <dt>Role</dt><dd><span class="role role-{{ me.role }}">{{ me.role }}</span></dd>
+    </dl>
+  </section>
+
+  <section class="panel slack-panel">
+    <h2>Slack</h2>
+    {% if not slack_on %}
+      <p class="muted">Slack is not set up on this OpsPilot: {{ slack_status }}. An admin can follow <code>docs/slack.md</code>.</p>
+    {% elif me.slack_id %}
+      <p>Linked to Slack user <code>{{ me.slack_id.split(":")[1] }}</code>. When you press Approve, Reject or Run the fix in Slack, it counts as you, <b>{{ me.username }}</b>, with your role.</p>
+      <form method="post" action="/app/account/slack/unlink" data-confirm="Unlink Slack? The buttons stop working for you until you link again.">
+        <input type="hidden" name="csrf" value="{{ user.csrf }}">
+        <button class="btn btn-quiet btn-sm">Unlink Slack</button>
+      </form>
+    {% elif code %}
+      <p>Your code, valid for {{ code_minutes }} minutes and only once:</p>
+      <p class="link-code" aria-label="Slack link code">{{ code }}</p>
+      <p class="muted">In Slack, press Approve or Reject on any OpsPilot message. A small form asks for this code. Paste it and press Link.</p>
+    {% else %}
+      <p>Link your Slack account so the Approve and Reject buttons in Slack know it's you.</p>
+      <form method="post" action="/app/account/slack-code">
+        <input type="hidden" name="csrf" value="{{ user.csrf }}">
+        <button class="btn btn-go btn-sm">Get a Slack code</button>
+      </form>
+      <p class="muted small">The code only works once, for {{ code_minutes }} minutes. Nobody else can use your Slack buttons for you.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
