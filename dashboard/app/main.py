@@ -28,7 +28,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from opspilot_agent import envfile, explain as ai, llm
+from opspilot_agent import envfile, explain as ai, llm, runbooks
 from opspilot_agent.analyzer import diagnose
 from opspilot_agent.scenario import load as load_scenario, parse as parse_scenario
 
@@ -207,7 +207,8 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
         last = store.explanation(iid)
         if last and time.time() - last["at"] < 20:
             raise HTTPException(429, "just explained; wait a few seconds")
-        e = ai.explain(inc["diagnosis"], inc["alert_name"], inc["service"], llm_config)
+        chunks = runbooks.for_incident(inc["diagnosis"], inc["alert_name"], REPO / "docs" / "runbooks")
+        e = ai.explain(inc["diagnosis"], inc["alert_name"], inc["service"], llm_config, chunks=chunks)
         store.add_explanation(iid, e.provider, e.ok, e.text, e.issues, e.sources)
         return store.explanation(iid)
 

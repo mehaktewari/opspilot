@@ -56,3 +56,17 @@ def test_nothing_matches_nothing(tmp_path):
     assert runbooks.search("anything", []) == []
     assert runbooks.load(tmp_path) == []
     assert runbooks.search("zzzz qqqq", runbooks.load()) == []
+
+
+def test_runbooks_are_found_when_the_agent_is_installed_elsewhere(tmp_path, monkeypatch):
+    repo = tmp_path / "checkout"
+    (repo / "docs" / "runbooks").mkdir(parents=True)
+    (repo / "docs" / "runbooks" / "x.md").write_text("# Runbook: X\n\n## 1. Fix\nrestart it\n")
+    monkeypatch.setattr(runbooks, "__file__", str(tmp_path / "site-packages" / "opspilot_agent" / "runbooks.py"))
+    monkeypatch.chdir(repo / "docs")                          # anywhere inside the checkout
+    assert runbooks.default_dir() == (repo / "docs" / "runbooks").resolve()
+    monkeypatch.setenv("RUNBOOKS_DIR", str(tmp_path))
+    assert runbooks.default_dir() == tmp_path
+    monkeypatch.delenv("RUNBOOKS_DIR")
+    monkeypatch.chdir(tmp_path)
+    assert runbooks.default_dir() is None and runbooks.load() == []

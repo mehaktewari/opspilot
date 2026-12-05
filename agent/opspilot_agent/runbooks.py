@@ -8,12 +8,25 @@ quoted as data like everything else.
 from __future__ import annotations
 
 import math
+import os
 import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-DEFAULT_DIR = Path(__file__).resolve().parents[2] / "docs" / "runbooks"
+RUNBOOKS = Path("docs") / "runbooks"
+
+
+def default_dir() -> Path | None:
+    """RUNBOOKS_DIR if set; else docs/runbooks in the repo this code comes from; else in the
+    current folder or a parent (an installed agent does not live inside the repo)."""
+    if os.environ.get("RUNBOOKS_DIR"):
+        return Path(os.environ["RUNBOOKS_DIR"])
+    here = Path.cwd().resolve()
+    for base in (Path(__file__).resolve().parents[2], here, *here.parents):
+        if (base / RUNBOOKS).is_dir():
+            return base / RUNBOOKS
+    return None
 
 STOP = set("a an and are as at be but by does for from has have if in into is it its of on or "
            "so than that the then this to was were what when which while who will with you your".split())
@@ -53,8 +66,11 @@ def words(text: str) -> list[str]:
     return out
 
 
-def load(directory: Path = DEFAULT_DIR) -> list[Chunk]:
+def load(directory: Path | None = None) -> list[Chunk]:
+    directory = directory or default_dir()
     chunks = []
+    if directory is None:
+        return chunks
     for path in sorted(Path(directory).glob("*.md")):
         text = path.read_text(encoding="utf-8")
         title = next((line[2:].strip() for line in text.splitlines() if line.startswith("# ")), path.stem)
@@ -95,7 +111,7 @@ def search(query: str, chunks: list[Chunk], k: int = 3, k1: float = 1.5, b: floa
     return [c for _, c in scored[:k]]
 
 
-def for_incident(diagnosis: dict, alert_name: str, directory: Path = DEFAULT_DIR, k: int = 3) -> list[Chunk]:
+def for_incident(diagnosis: dict, alert_name: str, directory: Path | None = None, k: int = 3) -> list[Chunk]:
     # Verdicts with a runbook of their own rank on their words; otherwise prefer the alert's runbook.
     prefer = alert_name if diagnosis.get("verdict") in (None, "unknown", "false_alarm") else ""
     return search(query_for(diagnosis, alert_name), load(directory), k, prefer=prefer)
