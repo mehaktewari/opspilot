@@ -1,0 +1,35 @@
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header">
+  <div class="site-wrap site-header-in">
+    {% include "_brand.html" %}
+    <nav class="site-nav" aria-label="Main">
+      <a href="/#product">Product</a>
+      <a href="/#how">How it works</a>
+      <a href="/#slack">Slack</a>
+      <a href="/#security">Security</a>
+      <a href="/#plans">Plans</a>
+      <a href="https://github.com/mehaktewari/opspilot#readme">Docs</a>
+    </nav>
+    <div class="site-actions">
+      <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch light or dark theme"></button>
+      {% if user %}
+        <a class="btn btn-sm" href="/app">Open dashboard</a>
+      {% else %}
+        <a class="site-signin" href="/login">Sign in</a>
+        <a class="btn btn-sm" href="/register">Start free</a>
+      {% endif %}
+    </div>
+    <details class="site-menu">
+      <summary aria-label="Open menu"><span></span><span></span><span></span></summary>
+      <nav aria-label="Menu">
+        <a href="/#product">Product</a>
+        <a href="/#how">How it works</a>
+        <a href="/#slack">Slack</a>
+        <a href="/#security">Security</a>
+        <a href="/#plans">Plans</a>
+        <a href="https://github.com/mehaktewari/opspilot#readme">Docs</a>
+        {% if user %}<a href="/app">Open dashboard</a>{% else %}<a href="/login">Sign in</a>{% endif %}
+      </nav>
+    </details>
+  </div>
+</header>

@@ -1,95 +1,272 @@
 {% extends "base.html" %}
-{% block title %}OpsPilot: your on-call teammate{% endblock %}
-{% block body_class %}public{% endblock %}
+{% block title %}OpsPilot: the on-call teammate that finds the bad deploy{% endblock %}
+{% block body_class %}public site{% endblock %}
 {% block body %}
-<header class="topbar">
-  {% include "_brand.html" %}
-  <nav class="top-links">
-    <a href="#how">How it works</a>
-    <a href="#safety">Safety</a>
-    <a href="https://github.com/mehaktewari/opspilot">Source code</a>
-    <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch light or dark theme"></button>
-    {% if user %}
-      <a class="btn" href="/app">Open dashboard</a>
-    {% else %}
-      <a href="/login">Sign in</a>
-      <a class="btn" href="/register">Create account</a>
-    {% endif %}
-  </nav>
-</header>
+{% include "_site_header.html" %}
 
-<main>
-  <section class="hero">
+<main id="main">
+  <!-- Hero: the product's job in one line, and a real incident playing out beside it -->
+  <section class="hero site-wrap">
     <div class="hero-copy">
+      <p class="hero-kicker">For teams on Kubernetes, Argo CD and Prometheus</p>
       <h1>Bad deploy at 3&nbsp;a.m.? OpsPilot finds the commit, you approve the fix.</h1>
-      <p class="lead">OpsPilot watches your services, tells the failing service apart from the ones it
-        drags down, names the commit that broke it, and prepares a revert through Git.
-        A person approves; a policy checks; everything is recorded.</p>
+      <p class="lead">OpsPilot reads your alerts, tells the failing service apart from the ones it drags
+        down, names the commit that broke it, and prepares a revert through Git. A person approves,
+        a policy checks, and every step is recorded.</p>
       <div class="hero-actions">
         {% if user %}<a class="btn btn-lg" href="/app">Open dashboard</a>
-        {% else %}<a class="btn btn-lg" href="/register">Create account</a>
-        <a class="btn btn-lg btn-quiet" href="/login">Sign in</a>{% endif %}
+        {% else %}<a class="btn btn-lg" href="/register">Start free</a>{% endif %}
+        <a class="btn btn-lg btn-quiet" href="#how">See how it works</a>
       </div>
+      <p class="hero-note">Open source and self-hosted. Runs on a laptop with kind, or in your cluster.</p>
     </div>
 
-    <figure class="incident-reel" aria-label="An incident handled by OpsPilot">
+    <figure class="incident-reel" aria-label="An incident handled by OpsPilot, minute by minute">
       <figcaption>Incident #1 &nbsp;<span class="pill pill-fixed">Fixed</span></figcaption>
       <ol class="reel">
-        <li class="reel-alert">
-          <time>02:14:05</time>
-          <div><b>Alert</b> orders: 24% of requests failing</div>
-        </li>
-        <li class="reel-diag">
-          <time>02:14:06</time>
+        <li class="reel-alert"><time>02:14:05</time>
+          <div><b>Alert</b> orders: 24% of requests failing</div></li>
+        <li class="reel-diag"><time>02:14:06</time>
           <div><b>Diagnosis</b> The real problem is <b>inventory</b> (43% errors), which orders calls.
-            It started 30 s after commit <code>a1b2c3d</code> changed inventory's settings.</div>
-        </li>
-        <li class="reel-human">
-          <time>02:16:40</time>
-          <div><b>Approved</b> by mehak: "matches the deploy timing"</div>
-        </li>
-        <li class="reel-policy">
-          <time>02:16:52</time>
-          <div><b>Policy check</b> approved, on main, not a merge, only touches deploy/helm</div>
-        </li>
-        <li class="reel-fix">
-          <time>02:16:53</time>
-          <div><b>Reverted</b> <code>a1b2c3d</code> in Git. Argo CD rolls it out.</div>
-        </li>
+            It started 30 s after commit <code>a1b2c3d</code> changed inventory's settings.</div></li>
+        <li class="reel-human"><time>02:16:40</time>
+          <div><b>Approved in Slack</b> by mehak: "matches the deploy timing"</div></li>
+        <li class="reel-policy"><time>02:16:52</time>
+          <div><b>Policy check</b> approved, on main, not a merge, only touches deploy/helm</div></li>
+        <li class="reel-fix"><time>02:16:53</time>
+          <div><b>Reverted</b> <code>a1b2c3d</code> in Git. Argo CD rolls it out.</div></li>
       </ol>
     </figure>
   </section>
 
-  <section id="how" class="band">
-    <h2>How an incident goes</h2>
-    <ol class="steps">
-      <li><h3>Alert</h3><p>Prometheus fires, Alertmanager sends critical alerts to OpsPilot. Each alert becomes one incident, never two.</p></li>
-      <li><h3>Diagnose</h3><p>Metrics, the service map and recent commits decide the verdict: bad deploy, upstream failure, restarts or false alarm.</p></li>
-      <li><h3>Explain</h3><p>An AI writes it up in plain English from the evidence and your runbooks. Answers that add anything are not shown.</p></li>
-      <li><h3>Approve and fix</h3><p>An approver signs off, the OPA policy checks the commit, and OpsPilot reverts it in Git.</p></li>
-    </ol>
+  <!-- The tools it plugs into -->
+  <section class="works-with" aria-label="Works with">
+    <div class="site-wrap works-in">
+      <span class="works-label">Works with the tools you already run</span>
+      <ul>
+        <li>Kubernetes</li><li>Helm</li><li>Argo CD</li><li>Prometheus</li><li>Alertmanager</li>
+        <li>Grafana Loki</li><li>GitHub Actions</li><li>Slack</li><li>Open Policy Agent</li>
+      </ul>
+    </div>
   </section>
 
-  <section id="safety" class="band safety-band">
-    <h2>Built so it cannot go rogue</h2>
-    <dl class="guarantees">
-      <div><dt>People decide</dt><dd>Only approvers can approve, reject or run a fix, and each one is a named account.</dd></div>
-      <div><dt>A policy has the last word</dt><dd>OPA refuses merges, old commits, dirty repos and anything touching CI, policies or secrets.</dd></div>
-      <div><dt>Fixes go through Git</dt><dd>A revert is a normal commit. Argo CD deploys it, and undoing it is another revert.</dd></div>
-      <div><dt>The AI is checked</dt><dd>13 prompt-injection attacks run in CI on every push. Invented commits, numbers or commands are refused.</dd></div>
-      <div><dt>Everything is recorded</dt><dd>Who approved, what the policy said, what ran, and what the AI was told.</dd></div>
-    </dl>
+  <!-- The problem -->
+  <section class="section site-wrap problem">
+    <div class="section-head">
+      <h2>Most of an incident is spent finding the cause</h2>
+      <p>The alert tells you what hurts, not why. So someone opens five dashboards, scrolls the deploy
+        history and asks in chat who changed what. OpsPilot does that part in a second.</p>
+    </div>
+    <div class="problem-grid">
+      <div><h3>The loudest service is rarely the broken one</h3>
+        <p>When inventory fails, orders fails too. OpsPilot follows the service map and points at the
+          one that started it.</p></div>
+      <div><h3>It ties errors to deploys</h3>
+        <p>It lines up when errors began with the commits that shipped just before, and names the suspect.</p></div>
+      <div><h3>It knows when to stay quiet</h3>
+        <p>A one-minute blip or an upstream outage is called what it is, so nobody reverts a good release.</p></div>
+    </div>
   </section>
 
-  <section class="band stack">
-    <h2>What it runs on</h2>
-    <p>Kubernetes, Helm and Argo CD; Prometheus, Alertmanager, Loki and Grafana; Open Policy Agent;
-      signed images with cosign; GitHub Actions; and Gemini, Claude, OpenAI or a local model through Ollama.</p>
+  <!-- Features -->
+  <section id="product" class="section site-wrap">
+    <div class="section-head">
+      <h2>Everything between the alert and the fix</h2>
+      <p>One place for the diagnosis, the evidence, the decision and the record.</p>
+    </div>
+    <div class="feature-grid">
+      <article class="feature">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.8 7.8 10.6 16M16.2 7.8 13.4 16"/></svg>
+        <h3>Root cause across services</h3>
+        <p>Follows your service map from the alerting service to the one that actually broke.</p>
+      </article>
+      <article class="feature">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M3 12h5.5M15.5 12H21"/></svg>
+        <h3>The commit to blame</h3>
+        <p>Matches the moment errors began with recent deploys and proposes a revert of that commit.</p>
+      </article>
+      <article class="feature">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/></svg>
+        <h3>Plain-English explanations</h3>
+        <p>Gemini, Claude, OpenAI or a local model writes it up from the evidence and your runbooks, with sources.</p>
+      </article>
+      <article class="feature">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m8 12 3 3 5-6"/></svg>
+        <h3>Approve from Slack</h3>
+        <p>The diagnosis lands in your incident channel with Approve and Reject buttons.</p>
+      </article>
+      <article class="feature">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>
+        <h3>Fixes behind a policy</h3>
+        <p>Open Policy Agent checks every revert. Merges, old commits and changes to CI or secrets are refused.</p>
+      </article>
+      <article class="feature">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h10l4 4v12H5z"/><path d="M8 11h8M8 14h8M8 17h5"/></svg>
+        <h3>A full audit trail</h3>
+        <p>Who approved, what the policy said, what ran and what the AI was told. Nothing is left out.</p>
+      </article>
+    </div>
+  </section>
+
+  <!-- How it works, with the real product -->
+  <section id="how" class="section how">
+    <div class="site-wrap">
+      <div class="section-head">
+        <h2>How an incident goes</h2>
+        <p>Four steps, and a person signs off before anything changes.</p>
+      </div>
+      <ol class="steps">
+        <li><h3>Alert</h3><p>Prometheus fires and Alertmanager sends critical alerts to OpsPilot. One alert, one incident.</p></li>
+        <li><h3>Diagnose</h3><p>Metrics, the service map and recent commits decide the verdict: bad deploy, upstream failure, restarts or false alarm.</p></li>
+        <li><h3>Approve</h3><p>An approver signs off in the dashboard or in Slack, under their own name.</p></li>
+        <li><h3>Fix</h3><p>The policy checks the commit, OpsPilot reverts it in Git, and Argo CD rolls it out.</p></li>
+      </ol>
+      <figure class="shot">
+        <div class="shot-bar" aria-hidden="true"><i></i><i></i><i></i><span>opspilot / incidents / 1</span></div>
+        <img src="{{ url_for('static', path='img/product-incident.png') }}" width="1280" height="488" loading="lazy"
+             alt="The OpsPilot incident page: a bad deploy with 90% confidence, the root cause, the suspect commit and the Approve and Reject buttons.">
+      </figure>
+    </div>
+  </section>
+
+  <!-- Slack -->
+  <section id="slack" class="section site-wrap slack-sec">
+    <div class="slack-copy">
+      <h2>Decide where your team already talks</h2>
+      <p>New incidents arrive in your incident channel with the verdict, the suspect commit and the
+        proposed fix. Approve or reject in one press. Once approved, <b>Run the fix</b> appears.</p>
+      <ul class="ticks">
+        <li>Each press counts as the person's OpsPilot account, with their role.</li>
+        <li>Slack accounts are linked with a one-time code, so nobody can act as someone else.</li>
+        <li>Socket Mode needs nothing exposed to the internet.</li>
+      </ul>
+      <a class="text-link" href="https://github.com/mehaktewari/opspilot/blob/main/docs/slack.md">Set up Slack in five minutes</a>
+    </div>
+    <div class="chat" role="img" aria-label="An OpsPilot message in a Slack channel with Approve and Reject buttons">
+      <div class="chat-top"># incidents</div>
+      <div class="chat-msg">
+        <div class="chat-avatar" aria-hidden="true"><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" stroke-width="3"/><path d="M16 6v10l7 5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></div>
+        <div class="chat-body">
+          <p class="chat-name">OpsPilot <span>APP</span> <time>2:14 AM</time></p>
+          <p class="chat-title">#12 OpsPilotHighErrorRate on orders</p>
+          <p>inventory started failing right after deploy <code>9f3c2ab</code>. orders only fails because it calls inventory.</p>
+          <dl class="chat-fields">
+            <div><dt>Verdict</dt><dd>Bad deploy</dd></div>
+            <div><dt>Confidence</dt><dd>87%</dd></div>
+            <div><dt>Root cause</dt><dd>inventory</dd></div>
+            <div><dt>Proposed fix</dt><dd>Revert <code>9f3c2ab</code></dd></div>
+          </dl>
+          <div class="chat-buttons"><span class="cb cb-go">Approve</span><span class="cb cb-stop">Reject</span></div>
+          <p class="chat-foot">Latest: opspilot-agent created this incident</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Security -->
+  <section id="security" class="section security">
+    <div class="site-wrap">
+      <div class="section-head">
+        <h2>Built so it cannot go rogue</h2>
+        <p>An assistant that can change production has to earn trust. These rules are enforced in code and tested on every push.</p>
+      </div>
+      <dl class="guarantees">
+        <div><dt>People decide</dt><dd>Only approvers can approve, reject or run a fix, and each one is a named account.</dd></div>
+        <div><dt>A policy has the last word</dt><dd>OPA refuses merges, old commits, dirty repos and anything touching CI, policies or secrets.</dd></div>
+        <div><dt>Fixes go through Git</dt><dd>A revert is a normal commit. Argo CD deploys it, and undoing it is another revert.</dd></div>
+        <div><dt>The AI is checked</dt><dd>Answers that invent commits, numbers or commands are refused before anyone sees them.</dd></div>
+        <div><dt>Signed releases</dt><dd>Images are signed with cosign and ship with an SBOM and build provenance.</dd></div>
+        <div><dt>Everything is recorded</dt><dd>Who approved, what the policy said, what ran, and what the AI was told.</dd></div>
+      </dl>
+      <ul class="proof" aria-label="Tested on every push">
+        <li><b>315</b><span>automated tests</span></li>
+        <li><b>28</b><span>policy cases, checked on two engines</span></li>
+        <li><b>13</b><span>prompt-injection attacks in CI</span></li>
+        <li><b>0</b><span>changes without a named approver</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- Plans -->
+  <section id="plans" class="section site-wrap">
+    <div class="section-head">
+      <h2>Plans</h2>
+      <p>Start free on your own cluster. Team and Enterprise are in early access.</p>
+    </div>
+    <div class="plans">
+      <article class="plan">
+        <h3>Community</h3>
+        <p class="price">Free</p>
+        <p class="plan-for">Self-hosted, for one team.</p>
+        <ul class="ticks">
+          <li>Diagnosis and suspect commits</li>
+          <li>Guarded Git reverts with OPA</li>
+          <li>Slack approvals</li>
+          <li>AI explanations with your own key or a local model</li>
+        </ul>
+        <a class="btn btn-quiet" href="/register">Start free</a>
+      </article>
+      <article class="plan plan-main">
+        <h3>Team</h3>
+        <p class="price">Early access</p>
+        <p class="plan-for">For several teams sharing one OpsPilot.</p>
+        <ul class="ticks">
+          <li>Everything in Community</li>
+          <li>Single sign-on (Okta, Azure AD, Google)</li>
+          <li>Teams, projects and approvers per service</li>
+          <li>MTTR and weekly incident reports</li>
+        </ul>
+        <a class="btn" href="https://github.com/mehaktewari/opspilot/issues/new">Join early access</a>
+      </article>
+      <article class="plan">
+        <h3>Enterprise</h3>
+        <p class="price">Talk to us</p>
+        <p class="plan-for">For regulated and larger companies.</p>
+        <ul class="ticks">
+          <li>Everything in Team</li>
+          <li>Private AI, nothing leaves your network</li>
+          <li>Tamper-evident audit export</li>
+          <li>Support and onboarding</li>
+        </ul>
+        <a class="btn btn-quiet" href="https://github.com/mehaktewari/opspilot/issues/new">Get in touch</a>
+      </article>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section class="section site-wrap faq">
+    <div class="section-head"><h2>Questions</h2></div>
+    <div class="faq-list">
+      <details><summary>Will it change production on its own?</summary>
+        <p>No. It proposes a fix and waits. A person with the approver role must approve, the policy must agree,
+          and only then is a revert committed to Git for Argo CD to roll out.</p></details>
+      <details><summary>Which AI does it use, and is the AI required?</summary>
+        <p>The diagnosis itself is rule-based and works without any AI. For the plain-English write-up you can
+          use Gemini, Claude, OpenAI, or a local model through Ollama.</p></details>
+      <details><summary>Does my data leave my network?</summary>
+        <p>OpsPilot runs on your servers. Only if you choose a cloud AI provider is the incident evidence sent
+          to it. With a local model, nothing leaves.</p></details>
+      <details><summary>What do I need to run it?</summary>
+        <p>Kubernetes with Prometheus and Alertmanager, and your deployments in Git. Argo CD is recommended
+          so reverts roll out on their own. A laptop with kind is enough to try it.</p></details>
+      <details><summary>Can I try it without Slack?</summary>
+        <p>Yes. Everything works in the web dashboard. Slack is optional.</p></details>
+    </div>
+  </section>
+
+  <!-- Closing call to action -->
+  <section class="cta">
+    <div class="site-wrap cta-in">
+      <h2>Give your on-call a teammate</h2>
+      <p>Set it up on a laptop in an afternoon. Create the first account and you are the admin.</p>
+      <div class="hero-actions">
+        {% if user %}<a class="btn btn-lg btn-light" href="/app">Open dashboard</a>
+        {% else %}<a class="btn btn-lg btn-light" href="/register">Start free</a>
+        <a class="btn btn-lg btn-ghost" href="https://github.com/mehaktewari/opspilot#readme">Read the docs</a>{% endif %}
+      </div>
+    </div>
   </section>
 </main>
 
-<footer class="footer">
-  <span>OpsPilot, a portfolio project by Mehak Tewari.</span>
-  <a href="https://github.com/mehaktewari/opspilot">github.com/mehaktewari/opspilot</a>
-</footer>
+{% include "_site_footer.html" %}
 {% endblock %}

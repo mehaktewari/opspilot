@@ -39,6 +39,17 @@ def test_landing_page_is_public_and_links_to_accounts(c):
     assert 'href="/login"' in page and 'href="/register"' in page
 
 
+def test_public_pages_share_the_site_header_and_footer(c):
+    page = c.get("/").text
+    for section in ('id="product"', 'id="how"', 'id="slack"', 'id="security"', 'id="plans"'):
+        assert section in page
+    for path in ("/", "/login", "/register", "/no-such-page"):
+        html = c.get(path).text
+        assert 'class="site-header"' in html and 'class="site-footer"' in html and 'id="main"' in html, path
+    img = c.get("/static/img/product-incident.png")
+    assert img.status_code == 200 and img.headers["content-type"] == "image/png"
+
+
 def test_app_needs_sign_in(c):
     for path in ("/app", "/app/incidents/1", "/app/audit", "/app/users"):
         r = c.get(path, follow_redirects=False)
