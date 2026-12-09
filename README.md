@@ -310,13 +310,32 @@ cd agent && python -m opspilot_agent redteam          # offline, what CI runs
 cd agent && python -m opspilot_agent redteam --live   # real AI: resisted / caught / BREACH per attack
 ```
 
+## Run OpsPilot in a container
+
+OpsPilot itself (web app, agent, safety policy, runbooks) is one image, `ghcr.io/mehaktewari/opspilot`,
+built from [`dashboard/Dockerfile`](dashboard/Dockerfile). It runs as a non-root user and keeps
+everything it writes (database, the key that encrypts the GitHub token, its repository clones) in
+`/data`, so put a volume there. Settings are environment variables, as in `.env.example`.
+
+```bash
+docker run -d --name opspilot -p 8080:8080 -v opspilot-data:/data --env-file .env ghcr.io/mehaktewari/opspilot:main
+docker exec -it opspilot python dashboard/create_admin.py      # the first admin, before anyone signs up
+```
+
+Or build it yourself from the repository root: `docker build -f dashboard/Dockerfile -t opspilot .`
+Behind an ingress or load balancer, set `COOKIE_SECURE=1`, `OPSPILOT_URL=https://…` and
+`FORWARDED_ALLOW_IPS` to the proxy's address, so sign-in throttling sees real client addresses.
+CI builds the image on every push, checks it runs as user 10001 with no `.env`, keys, databases or
+tests inside, starts it, creates an incident through the API and waits for its health check.
+
 ## Container images
 
-`.github/workflows/release.yml` builds and publishes each service to GitHub Container Registry:
+`.github/workflows/release.yml` builds and publishes each service, and OpsPilot itself, to GitHub
+Container Registry:
 
 | Trigger | Tags | Used by |
 |---|---|---|
-| push to `main` (service code changed) | `main`, `sha-<commit>` | staging |
+| push to `main` (service or OpsPilot code changed) | `main`, `sha-<commit>` | staging |
 | git tag `v1.2.3` | `1.2.3`, `sha-<commit>` | prod |
 
 Every image is **signed with cosign using GitHub's OIDC identity** (keyless: no signing keys to
@@ -388,3 +407,4 @@ Findings are uploaded as SARIF to the repo's **Security → Code scanning** tab.
 - [x] Slack approvals: Approve / Reject / Run the fix buttons, linked accounts, Socket Mode or signed HTTP
 - [x] Product website, and sign in with Google (OIDC + PKCE, company domains, admin emails)
 - [x] Connect GitHub: pick repositories, fix by pull request or push, token encrypted
+- [x] OpsPilot as a signed container image (non-root, data in a volume, health check)
