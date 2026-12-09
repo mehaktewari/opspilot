@@ -86,12 +86,12 @@
     {% else %}<p>policies/execute.rego blocks this revert:</p>
       <ul class="reasons">{% for r in safety.reasons %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
     <dl class="facts">
-      <dt>Repository</dt><dd>{% if safety.repo %}<code>{{ safety.repo }}</code>{% else %}not set (OPSPILOT_REPO){% endif %}</dd>
+      <dt>Repository</dt><dd>{% if safety.repo %}<code>{{ safety.repo }}</code>{% else %}not set (connect GitHub, or set OPSPILOT_REPO){% endif %}</dd>
       {% if safety.commit.exists %}
       <dt>Commit</dt><dd><code>{{ safety.commit.sha[:12] }}</code> {{ safety.commit.subject }}</dd>
       <dt>Files</dt><dd>{% for f in safety.commit.files %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</dd>
       {% endif %}
-      <dt>Afterwards</dt><dd>{{ "git push" if safety.push else "commit locally, no push" }}</dd>
+      <dt>Afterwards</dt><dd>{% if safety.mode == "pr" %}open a pull request on GitHub for a person to merge{% elif safety.mode == "push" %}push to the default branch on GitHub{% elif safety.push %}git push{% else %}commit locally, no push{% endif %}</dd>
     </dl>
     {% if safety.allow and approver %}
     <form method="post" action="/app/incidents/{{ inc.id }}/execute" data-confirm="Revert {{ d.action.target }} now? This makes a commit in {{ safety.repo }}.">

@@ -393,3 +393,20 @@ html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
 .pw-rules[data-level="great"] .pw-meter span { width: 100%; background: var(--teal); }
 .pw-verdict { margin: .4rem 0 0; }
 @media (prefers-reduced-motion: reduce) { .pw-meter span { transition: none; } }
+
+/* GitHub page (Step 21) */
+.gh-conn { display: flex; gap: 1.5rem; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.gh-conn > div:first-child { flex: 1 1 28rem; }
+.repo-list { display: grid; gap: 1rem; }
+.repo { border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.1rem; }
+.repo header { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
+.repo h3 { margin: 0; font-size: 1.05rem; }
+.repo-form { display: grid; gap: .7rem; margin-top: .8rem; max-width: 40rem; }
+.repo-form fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: .35rem; }
+.repo-form legend { font-weight: 600; margin-bottom: .3rem; }
+.radio { display: flex; gap: .5rem; align-items: baseline; font-weight: 400; }
+.repo-tools { display: flex; gap: .5rem; margin-top: .8rem; }
+.repo-search { display: flex; gap: .5rem; margin-bottom: 1rem; max-width: 28rem; }
+.repo-search input { flex: 1; }
+.repo-form > label { display: grid; gap: .3rem; font-weight: 600; }
+.repo-form > .btn { justify-self: start; }

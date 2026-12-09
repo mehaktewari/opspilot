@@ -1,0 +1,108 @@
+{% extends "_app.html" %}
+{% block title %}GitHub: OpsPilot{% endblock %}
+{% block heading %}GitHub{% endblock %}
+{% block content %}
+{% if errors %}<div class="alert" role="alert"><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+
+<section class="panel gh-conn">
+  <div>
+    <h2>Connection</h2>
+    {% if not github_on %}
+      <p class="muted">GitHub is {{ github_status }}. Create a GitHub OAuth App and put its ID and secret in <code>.env</code>,
+        as <code>docs/github.md</code> explains. Its callback URL must be <code>{{ callback or "http://localhost:8080/auth/github/callback" }}</code>.</p>
+    {% elif conn %}
+      <p>Connected as <b>@{{ conn.login }}</b> by {{ conn.connected_by }}, {{ conn.connected_at | ago }}.
+        OpsPilot acts on GitHub as this account, so use one that can push to the repositories below.</p>
+    {% else %}
+      <p>Connect a GitHub account so OpsPilot can read your deploy repositories and fix bad commits in them,
+        through a pull request or a push. The token is stored encrypted and never shown.</p>
+    {% endif %}
+  </div>
+  {% if github_on %}
+  <div class="gh-actions">
+    {% if conn %}
+      <form method="post" action="/app/github/disconnect" data-confirm="Disconnect GitHub? OpsPilot can no longer fix anything in these repositories until you connect again.">
+        <input type="hidden" name="csrf" value="{{ user.csrf }}"><button class="btn btn-quiet btn-sm">Disconnect</button>
+      </form>
+    {% else %}
+      <form method="post" action="/app/github/connect">
+        <input type="hidden" name="csrf" value="{{ user.csrf }}"><button class="btn">Connect GitHub</button>
+      </form>
+    {% endif %}
+  </div>
+  {% endif %}
+</section>
+
+{% if conn %}
+<section class="panel">
+  <h2>Repositories OpsPilot fixes</h2>
+  {% if repos %}
+  <p class="muted">An incident's fix goes to the repository that lists its root-cause service. With only one repository
+    and no services listed, every fix goes there.</p>
+  <div class="repo-list">
+    {% for r in repos %}
+    <article class="repo">
+      <header>
+        <h3><a href="https://github.com/{{ r.full_name }}">{{ r.full_name }}</a>{% if r.private %} <span class="pill">private</span>{% endif %}</h3>
+        <span class="muted small">{{ r.default_branch }}{% if r.synced_at %}, updated {{ r.synced_at | ago }}{% endif %}</span>
+      </header>
+      {% if r.sync_error %}<p class="err small">Last update failed: {{ r.sync_error }}</p>{% endif %}
+      <form method="post" action="/app/github/repos/save" class="repo-form">
+        <input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="full_name" value="{{ r.full_name }}">
+        <label>Services it deploys
+          <input name="services" value="{{ r.services | join(', ') }}" placeholder="inventory, orders" maxlength="2000">
+        </label>
+        <fieldset>
+          <legend>How OpsPilot applies a fix</legend>
+          <label class="radio"><input type="radio" name="fix_mode" value="pr" {% if r.fix_mode == "pr" %}checked{% endif %}>
+            Open a pull request <span class="muted">(a person merges it: safest)</span></label>
+          <label class="radio"><input type="radio" name="fix_mode" value="push" {% if r.fix_mode == "push" %}checked{% endif %}>
+            Push the revert to {{ r.default_branch }} <span class="muted">(fastest, Argo CD deploys it at once)</span></label>
+        </fieldset>
+        <button class="btn btn-sm">Save</button>
+      </form>
+      <div class="repo-tools">
+        <form method="post" action="/app/github/repos/sync" data-busy="Updating…">
+          <input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="full_name" value="{{ r.full_name }}">
+          <button class="btn btn-sm btn-quiet">Update now</button>
+        </form>
+        <form method="post" action="/app/github/repos/remove" data-confirm="Stop using {{ r.full_name }}? OpsPilot deletes its own copy. Nothing changes on GitHub.">
+          <input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="full_name" value="{{ r.full_name }}">
+          <button class="btn btn-sm btn-quiet">Remove</button>
+        </form>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="muted">No repositories yet. Pick one below: usually the repository with your Helm chart or Kubernetes manifests.</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>Add a repository</h2>
+  <form method="get" action="/app/github" class="repo-search">
+    <input name="q" value="{{ q }}" placeholder="Filter by name" aria-label="Filter repositories by name" maxlength="100">
+    <button class="btn btn-sm btn-quiet">Filter</button>
+  </form>
+  {% if problem %}<p class="err">{{ problem }}</p>
+  {% elif available %}
+  <table class="list">
+    <thead><tr><th>Repository</th><th>Default branch</th><th></th></tr></thead>
+    <tbody>
+    {% for a in available %}
+      <tr>
+        <td><b>{{ a.full_name }}</b>{% if a.private %} <span class="pill">private</span>{% endif %}
+          {% if a.description %}<br><span class="muted small">{{ a.description }}</span>{% endif %}</td>
+        <td><code>{{ a.default_branch }}</code></td>
+        <td><form method="post" action="/app/github/repos/add" data-busy="Cloning…">
+          <input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="full_name" value="{{ a.full_name }}">
+          <button class="btn btn-sm">Add</button></form></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">No other repositories {% if q %}match "{{ q }}"{% else %}that @{{ conn.login }} can push to{% endif %}.</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

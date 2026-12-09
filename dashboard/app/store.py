@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS audit (
 
 class Store:
     def __init__(self, path: str = ":memory:"):
+        self.path = path
         self._lock = threading.Lock()
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
@@ -71,6 +72,16 @@ class Store:
             self.db.execute("ALTER TABLE users ADD COLUMN email TEXT")
         if "google_sub" not in cols:
             self.db.execute("ALTER TABLE users ADD COLUMN google_sub TEXT")
+        # Added in Step 21: the GitHub connection (token stored encrypted) and the chosen repositories.
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS github_connection (
+                id INTEGER PRIMARY KEY CHECK (id = 1), login TEXT NOT NULL, token_sealed TEXT NOT NULL,
+                scopes TEXT NOT NULL, connected_by TEXT NOT NULL, connected_at REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS github_repos (
+                full_name TEXT PRIMARY KEY, default_branch TEXT NOT NULL, private INTEGER NOT NULL,
+                fix_mode TEXT NOT NULL CHECK (fix_mode IN ('pr', 'push')), services TEXT NOT NULL DEFAULT '[]',
+                added_by TEXT NOT NULL, added_at REAL NOT NULL, synced_at REAL, sync_error TEXT);
+        """)
         self.db.executescript("""
             CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users(google_sub);
             CREATE TABLE IF NOT EXISTS oauth_states (
@@ -193,6 +204,52 @@ class Store:
             except sqlite3.IntegrityError:
                 raise ValueError("username taken") from None
         return self.user(cur.lastrowid)
+
+    # ---------- GitHub (Step 21) ----------
+    def github(self) -> dict | None:
+        r = self.db.execute("SELECT * FROM github_connection WHERE id = 1").fetchone()
+        return dict(r) if r else None
+
+    def set_github(self, login: str, token_sealed: str, scopes: list[str], by: str) -> None:
+        with self._lock, self.db:
+            self.db.execute("INSERT OR REPLACE INTO github_connection VALUES (1, ?, ?, ?, ?, ?)",
+                            (login, token_sealed, ",".join(scopes), by, time.time()))
+
+    def clear_github(self) -> None:
+        with self._lock, self.db:
+            self.db.execute("DELETE FROM github_connection")
+
+    def repos(self) -> list[dict]:
+        rows = self.db.execute("SELECT * FROM github_repos ORDER BY full_name").fetchall()
+        return [{**dict(r), "services": json.loads(r["services"]), "private": bool(r["private"])} for r in rows]
+
+    def repo(self, full_name: str) -> dict | None:
+        return next((r for r in self.repos() if r["full_name"] == full_name), None)
+
+    def add_repo(self, full_name: str, default_branch: str, private: bool, by: str) -> None:
+        with self._lock, self.db:
+            self.db.execute("INSERT OR IGNORE INTO github_repos (full_name, default_branch, private, fix_mode, "
+                            "added_by, added_at) VALUES (?, ?, ?, 'pr', ?, ?)",
+                            (full_name, default_branch, int(private), by, time.time()))
+
+    def update_repo(self, full_name: str, fix_mode: str, services: list[str]) -> None:
+        """ValueError if a service already belongs to another repository (one service, one repo)."""
+        with self._lock, self.db:
+            for r in self.db.execute("SELECT full_name, services FROM github_repos WHERE full_name != ?", (full_name,)):
+                clash = set(services) & set(json.loads(r["services"]))
+                if clash:
+                    raise ValueError(f"{', '.join(sorted(clash))} already belongs to {r['full_name']}")
+            self.db.execute("UPDATE github_repos SET fix_mode = ?, services = ? WHERE full_name = ?",
+                            (fix_mode, json.dumps(services), full_name))
+
+    def repo_synced(self, full_name: str, error: str | None) -> None:
+        with self._lock, self.db:
+            self.db.execute("UPDATE github_repos SET synced_at = ?, sync_error = ? WHERE full_name = ?",
+                            (time.time() if error is None else None, error, full_name))
+
+    def remove_repo(self, full_name: str) -> None:
+        with self._lock, self.db:
+            self.db.execute("DELETE FROM github_repos WHERE full_name = ?", (full_name,))
 
     # ---------- Google sign-in (Step 20) ----------
     def user_by_google(self, sub: str) -> dict | None:

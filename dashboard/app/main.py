@@ -24,6 +24,7 @@ OpsPilot user that Slack account is linked to, with that user's role.
 """
 from __future__ import annotations
 
+import dataclasses
 import hmac
 import json
 import logging
@@ -48,7 +49,7 @@ from opspilot_agent import envfile, explain as ai, llm, runbooks
 from opspilot_agent.analyzer import diagnose
 from opspilot_agent.scenario import load as load_scenario, parse as parse_scenario
 
-from . import alerts, auth, executor, google, slack
+from . import alerts, auth, executor, github, google, secretbox, slack
 from .alerts import AlertSettings
 from .executor import Settings
 from .store import Store
@@ -80,7 +81,8 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
                llm_config: "llm.LLMConfig | None | str" = "env", api_token: str | None = "env",
                registration: str | None = None, slack_settings: "slack.SlackSettings | None | str" = "env",
                slack_transport=None, slack_sync: bool = False, slack_socket: bool = True,
-               google_settings: "google.GoogleSettings | None | str" = "env", google_transport=None) -> FastAPI:
+               google_settings: "google.GoogleSettings | None | str" = "env", google_transport=None,
+               github_settings: "github.GitHubSettings | None | str" = "env", github_transport=None) -> FastAPI:
     store = store or Store(os.environ.get("DASHBOARD_DB", "opspilot-dashboard.db"))
     settings = settings or Settings.from_env()
     alert_settings = alert_settings or AlertSettings.from_env()
@@ -104,6 +106,15 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
     google_status = ("on" + (f" (only {', '.join(google_settings.allowed_domains)})" if google_settings.allowed_domains else "")
                      if google_settings else f"off ({google_error})" if google_error
                      else "off (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)")
+    github_error = None
+    if github_settings == "env":
+        try:
+            github_settings = github.GitHubSettings.from_env()
+        except github.GitHubConfigError as e:
+            github_settings, github_error = None, str(e)
+    github_status = ("on" if github_settings else f"off ({github_error})" if github_error
+                     else "off (set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET)")
+    box = secretbox.SecretBox.for_store(store.path) if github_settings else None
     slack_error = None
     if slack_settings == "env":
         try:
@@ -133,6 +144,7 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
     app = FastAPI(title="OpsPilot", docs_url="/api/docs", redoc_url=None, lifespan=lifespan)
     app.state.slack_status = slack_status
     app.state.google_status = google_status
+    app.state.github_status = github_status
     app.state.store = store
     app.state.settings = settings
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -270,12 +282,15 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
     def run_fix(iid: int, user: dict) -> tuple[int, dict]:
         inc = get_or_404(iid)
         requested_by = user["username"]
-        out = executor.run(inc, store.approver(iid), requested_by, settings)
+        target = fix_settings(inc, live=True)
+        out = executor.run(inc, store.approver(iid), requested_by, target)
         who = f"requested by {requested_by}"
         if out.ran:
             note = f"{who}: reverted {inc['diagnosis']['action']['target']} as {out.revert_commit}"
-            if out.pushed:
-                note += " and pushed"
+            if out.pr_url:
+                note += f" on branch {out.branch} and opened a pull request: {out.pr_url}"
+            elif out.pushed:
+                note += f" and pushed to {target.label}" if target.label else " and pushed"
             note = "; ".join([note, *out.notes])
             try:
                 store.mark_fixed(iid, "opspilot-executor", note)
@@ -289,6 +304,178 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
         store.record(iid, "opspilot-executor", "failed", f"{who}: " + "; ".join(out.notes))
         return 500, _result(out, store.get(iid))
 
+    # ---------- GitHub repositories (github.py) ----------
+    def gh_token() -> str | None:
+        conn = store.github()
+        return box.open(conn["token_sealed"]) if (conn and box) else None
+
+    def gh_api(token: str | None = None) -> github.GitHubAPI:
+        token = token or gh_token()
+        if not (github_settings and token):
+            raise github.GitHubError("GitHub is not connected. An admin can connect it on the GitHub page.")
+        return github.GitHubAPI(github_settings, token, github_transport)
+
+    def repo_for(service: str | None) -> dict | None:
+        """The connected repository that deploys this service (or the only one, if it lists none)."""
+        repos = store.repos()
+        hit = next((r for r in repos if service and service in r["services"]), None)
+        if not hit and len(repos) == 1 and not repos[0]["services"]:
+            hit = repos[0]
+        return hit
+
+    def sync_repo(r: dict, token: str) -> None:
+        try:
+            github.sync(github_settings, r["full_name"], r["default_branch"], token)
+        except github.GitHubError as e:
+            store.repo_synced(r["full_name"], str(e))
+            raise
+        store.repo_synced(r["full_name"], None)
+
+    def fix_settings(inc: dict, live: bool) -> executor.Settings:
+        """Where this incident's fix goes: a connected GitHub repository, or OPSPILOT_REPO."""
+        d = inc["diagnosis"]
+        r = repo_for(d.get("root_cause_service") or inc.get("service")) if github_settings else None
+        if not r:
+            return settings
+        token = gh_token()
+        full = r["full_name"]
+        return executor.Settings(
+            repo=github.clone_dir(github_settings, full) if token else None, push=False,
+            policy_file=settings.policy_file, mode=r["fix_mode"], env=github.git_env(token) if token else None,
+            branch=r["default_branch"], label=full,
+            prepare=(lambda: sync_repo(r, token)) if (live and token) else None,
+            open_pr=(lambda head, base, title, body: gh_api(token).open_pr(full, head, base, title, body))
+            if token else None)
+
+    def github_page(request: Request, user: dict, errors: list | None = None, q: str = "", status: int = 200):
+        conn, available, problem = store.github(), [], None
+        if conn and github_settings:
+            try:
+                have = {r["full_name"] for r in store.repos()}
+                available = [r for r in gh_api().repos() if r["full_name"] not in have
+                             and q.lower() in r["full_name"].lower()][:50]
+            except github.GitHubError as e:
+                problem = str(e)
+        return render(request, "app_github.html", {
+            "page": "github", "conn": conn, "repos": store.repos(), "available": available, "q": q,
+            "problem": problem, "errors": errors, "github_on": bool(github_settings), "github_status": github_status,
+            "callback": github_settings.redirect_uri if github_settings else None}, status, user=user)
+
+    @app.get("/app/github", response_class=HTMLResponse)
+    def github_home(request: Request, q: str = ""):
+        return github_page(request, page_user(request, "admin"), q=q[:100])
+
+    @app.post("/app/github/connect")
+    def github_connect(request: Request, csrf: str = Form("")):
+        user = form_user(request, csrf, "admin")
+        if not github_settings:
+            raise HTTPException(404, "GitHub is not set up on this OpsPilot (see docs/github.md).")
+        flow = google.new_flow()
+        store.save_oauth_state(google.state_hash(flow["state"]), "github", flow["verifier"], "/app/github",
+                               user["id"], google.STATE_TTL)
+        resp = RedirectResponse(github.login_url(github_settings, flow), status_code=303)
+        resp.set_cookie(github.COOKIE, flow["state"], httponly=True, samesite="lax", secure=secure(request),
+                        max_age=google.STATE_TTL, path="/auth/github")
+        return resp
+
+    @app.get(github.CALLBACK)
+    def github_callback(request: Request, state: str = "", code: str = "", error: str = ""):
+        if not github_settings:
+            raise HTTPException(404, "GitHub is not set up on this OpsPilot.")
+        user = page_user(request, "admin")
+
+        def fail(msg: str, status: int = 400):
+            resp = github_page(request, user, errors=[msg], status=status)
+            resp.delete_cookie(github.COOKIE, path="/auth/github")
+            return resp
+        if not (state and auth.same(request.cookies.get(github.COOKIE), state)):
+            return fail("This connection was started in another browser or has expired. Try again.")
+        saved = store.take_oauth_state(google.state_hash(state))
+        if not saved or saved["nonce"] != "github":
+            return fail("This connection has expired or was already used. Try again.")
+        if saved["link_user_id"] != user["id"]:
+            return fail("This connection was started by someone else. Press Connect GitHub again.")
+        if error:
+            return fail("GitHub connection was cancelled." if error == "access_denied" else "GitHub said no. Try again.")
+        if not code or len(code) > 512:
+            return fail("GitHub did not send a code. Try again.")
+        try:
+            got = github.exchange(github_settings, code, saved["verifier"], github_transport)
+            me = gh_api(got["token"]).me()
+        except github.GitHubError as e:
+            return fail(str(e))
+        store.set_github(me["login"], box.seal(got["token"]), got["scopes"], user["username"])
+        logging.getLogger("uvicorn.error").info("GitHub connected as %s by %s", me["login"], user["username"])
+        resp = RedirectResponse("/app/github", status_code=303)
+        resp.delete_cookie(github.COOKIE, path="/auth/github")
+        return resp
+
+    @app.post("/app/github/disconnect")
+    def github_disconnect(request: Request, csrf: str = Form("")):
+        user = form_user(request, csrf, "admin")
+        token = gh_token()
+        if token and github_settings:
+            github.GitHubAPI(github_settings, token, github_transport).revoke()
+        store.clear_github()
+        logging.getLogger("uvicorn.error").info("GitHub disconnected by %s", user["username"])
+        return RedirectResponse("/app/github", status_code=303)
+
+    def repo_form(request: Request, csrf: str, full_name: str) -> tuple[dict, dict]:
+        user = form_user(request, csrf, "admin")
+        r = store.repo(full_name)
+        if not r:
+            raise HTTPException(404, "That repository is not connected.")
+        return user, r
+
+    @app.post("/app/github/repos/add")
+    async def github_add(request: Request, csrf: str = Form(""), full_name: str = Form("")):
+        user = form_user(request, csrf, "admin")
+        if not github.REPO_NAME.match(full_name):
+            return github_page(request, user, errors=["That is not a repository name like owner/name."], status=400)
+        token = gh_token()
+        try:
+            info = await run_in_threadpool(gh_api(token).repo, full_name)
+            if not info["can_push"]:
+                raise github.GitHubError(f"The connected GitHub account cannot push to {full_name}.")
+            store.add_repo(info["full_name"], info["default_branch"], info["private"], user["username"])
+            await run_in_threadpool(sync_repo, store.repo(info["full_name"]), token)
+        except github.GitHubError as e:
+            return github_page(request, user, errors=[str(e)], status=400)
+        return RedirectResponse("/app/github", status_code=303)
+
+    @app.post("/app/github/repos/save")
+    def github_save(request: Request, csrf: str = Form(""), full_name: str = Form(""),
+                    fix_mode: str = Form("pr"), services: str = Form("")):
+        user, r = repo_form(request, csrf, full_name)
+        try:
+            if fix_mode not in github.MODES:
+                raise ValueError("pick pull request or push")
+            store.update_repo(r["full_name"], fix_mode, github.parse_services(services))
+        except ValueError as e:
+            return github_page(request, user, errors=[f"{r['full_name']}: {e}."], status=400)
+        return RedirectResponse("/app/github", status_code=303)
+
+    @app.post("/app/github/repos/sync")
+    async def github_sync(request: Request, csrf: str = Form(""), full_name: str = Form("")):
+        user, r = repo_form(request, csrf, full_name)
+        try:
+            await run_in_threadpool(sync_repo, r, gh_api().token)
+        except github.GitHubError as e:
+            return github_page(request, user, errors=[f"{r['full_name']}: {e}"], status=400)
+        return RedirectResponse("/app/github", status_code=303)
+
+    @app.post("/app/github/repos/remove")
+    def github_remove(request: Request, csrf: str = Form(""), full_name: str = Form("")):
+        user, r = repo_form(request, csrf, full_name)
+        store.remove_repo(r["full_name"])
+        if github_settings:
+            try:
+                github.remove_tree(github.clone_dir(github_settings, r["full_name"]))
+            except OSError as e:     # the repository is removed from OpsPilot either way; say what is left
+                return github_page(request, user, errors=[f"Removed {r['full_name']}, but could not delete OpsPilot's "
+                                                          f"copy of it: {e.strerror or e}. Delete it by hand."], status=500)
+        return RedirectResponse("/app/github", status_code=303)
+
     if notifier:
         bridge = slack.Bridge(slack_settings, store, notifier, decide, execute, auth.LoginThrottle())
 
@@ -296,9 +483,11 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
         inc = get_or_404(iid)
         safety = None
         if inc["status"] == "approved" and inc["diagnosis"]["action"]["kind"] == "git_revert":
-            decision, data = executor.check(inc, store.approver(iid), settings)
+            target = fix_settings(inc, live=False)
+            decision, data = executor.check(inc, store.approver(iid), target)
             safety = {"allow": decision.allow, "reasons": decision.reasons, "commit": data["commit"],
-                      "repo": str(settings.repo) if settings.repo else None, "push": settings.push}
+                      "repo": target.label or (str(target.repo) if target.repo else None),
+                      "push": target.push or target.mode == "push", "mode": target.mode}
         return {"inc": inc, "audit": store.audit(iid), "safety": safety, "explanation": store.explanation(iid)}
 
     def run_explain(iid: int, user: dict) -> dict:
@@ -695,7 +884,10 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
             if not service:
                 out["ignored"] += 1
                 continue
-            incident, diagnosis = alerts.build(a, alert_settings)
+            mapped = repo_for(alerts.service_of(a)) if github_settings else None
+            clone = github.clone_dir(github_settings, mapped["full_name"]) if mapped else None
+            use = dataclasses.replace(alert_settings, repo=clone) if clone and (clone / ".git").is_dir() else alert_settings
+            incident, diagnosis = alerts.build(a, use)
             try:
                 iid = store.add_incident(incident, diagnosis, "alertmanager", alert_key=k)
             except sqlite3.IntegrityError:   # the same alert arrived twice at the same moment
@@ -745,6 +937,6 @@ def _ago(t: float) -> str:
 envfile.load(REPO / ".env")
 app = create_app()
 logging.getLogger("uvicorn.error").info(
-    "OpsPilot dashboard: AI explanations %s; API token %s; Slack %s; Google sign-in %s", app.state.ai_status,
-    "set" if os.environ.get("OPSPILOT_API_TOKEN") else "not set (scripts must sign in)", app.state.slack_status,
-    app.state.google_status)
+    "OpsPilot dashboard: AI explanations %s; API token %s; Slack %s; Google sign-in %s; GitHub %s",
+    app.state.ai_status, "set" if os.environ.get("OPSPILOT_API_TOKEN") else "not set (scripts must sign in)",
+    app.state.slack_status, app.state.google_status, app.state.github_status)

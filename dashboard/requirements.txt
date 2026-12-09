@@ -11,3 +11,5 @@ regopy==1.5.2
 opentelemetry-api==1.45.3
 # Slack Socket Mode (Step 18): buttons work over an outgoing connection, nothing has to be public.
 slack_sdk==3.49.0
+# Encrypts the GitHub token stored in the database (Step 21)
+cryptography==51.0.1

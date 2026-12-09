@@ -6,5 +6,5 @@ os.environ.setdefault("DASHBOARD_DB", ":memory:")
 os.environ["LLM_PROVIDER"] = "none"
 # ...and never talk to a real Slack (empty values win over .env and mean "Slack off").
 for _k in ("SLACK_BOT_TOKEN", "SLACK_CHANNEL", "SLACK_APP_TOKEN", "SLACK_SIGNING_SECRET",
-           "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"):
+           "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"):
     os.environ[_k] = ""

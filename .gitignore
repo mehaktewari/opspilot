@@ -14,3 +14,6 @@ node_modules/
 *.db
 *.egg-info/
 build/
+# Secrets OpsPilot creates (Step 21): the key that encrypts the GitHub token, and its clones
+*.key
+opspilot-repos/
