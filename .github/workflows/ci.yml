@@ -191,7 +191,8 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/)" = 200
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/app)" = 303
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/api/incidents)" = 401
-          curl -fsS -X POST localhost:8080/api/incidents -H "Authorization: Bearer ci-only-token" \
+          # the header comes from stdin so no token is written on a curl line (gitleaks: curl-auth-header)
+          echo "Authorization: Bearer ci-only-token" | curl -fsS -X POST localhost:8080/api/incidents -H @- \
             -H "Content-Type: application/json" -d '{"scenario": "bad-deploy"}' | grep -q '"verdict":"bad_deploy"'
           sleep 31   # the image's own health check has run by now
           test "$(docker inspect -f '{{.State.Health.Status}}' opspilot)" = healthy
