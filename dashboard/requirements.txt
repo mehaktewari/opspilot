@@ -1,5 +1,5 @@
 # The agent itself is installed from the repo: pip install ./agent -r dashboard/requirements.txt
-fastapi==0.165.0
+fastapi==0.165.2
 uvicorn[standard]==0.55.0
 jinja2==3.1.6
 python-multipart==0.0.34
@@ -8,7 +8,7 @@ python-multipart==0.0.34
 regopy==1.5.2
 # Pinned: opentelemetry-api 1.46.0 changed get_logger() and breaks FastAPI 0.165 telemetry
 # (TypeError on every request). Remove once FastAPI supports 1.46+; CI will tell you.
-opentelemetry-api==1.45.3
+opentelemetry-api==1.46.1
 # Slack Socket Mode (Step 18): buttons work over an outgoing connection, nothing has to be public.
 slack_sdk==3.49.0
 # Encrypts the GitHub token stored in the database (Step 21)
