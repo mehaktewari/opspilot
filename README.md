@@ -339,6 +339,13 @@ works on a laptop. Setup takes about 5 minutes with a free workspace: [docs/slac
 
 ![Account page with a Slack link code](docs/screenshots/slack-link.png)
 
+### Sign in with Google
+
+**Continue with Google** on the sign-in page (OpenID Connect with PKCE). Limit it to your company's
+domains, name the admins by email, and connect Google to an existing account from the **Account**
+page. `dashboard/create_admin.py` creates the admin account from the command line before anyone
+signs up. Setup: [docs/google-signin.md](docs/google-signin.md).
+
 ## Security
 
 `.github/workflows/security.yml` runs on every push, every PR, and weekly:
@@ -370,3 +377,4 @@ Findings are uploaded as SARIF to the repo's **Security → Code scanning** tab.
 - [x] Guarded write actions: approved reverts run only when an OPA policy allows them
 - [x] RAG over runbooks, AI red-team tests in CI
 - [x] Slack approvals: Approve / Reject / Run the fix buttons, linked accounts, Socket Mode or signed HTTP
+- [x] Product website, and sign in with Google (OIDC + PKCE, company domains, admin emails)
