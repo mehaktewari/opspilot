@@ -84,9 +84,13 @@ def test_first_visit_says_you_will_be_admin(c):
     ("Has Space", PASSWORD, None, "Username: 3 to 32"),
     ("opspilot-agent", PASSWORD, None, "reserved"),
     ("api", PASSWORD, None, "reserved"),
-    ("mehak", "short", None, "at least 10"),
+    ("mehak", "short", None, "at least 12"),
     ("mehak", PASSWORD, "something else", "do not match"),
     ("mehak", "1234567890", None, "too easy"),
+    ("mehak", "alllowercase1", None, "mix at least 3"),
+    ("mehak", "Password123!", None, "very common"),
+    ("mehak", "Mehak-Is-Here-9", None, "username or name"),
+    ("mehak", "Xqwerty!uiop9", None, "keyboard run"),
 ])
 def test_bad_registrations(c, username, password, confirm, error):
     r = register(c, username, password=password, confirm=confirm)
@@ -238,3 +242,18 @@ def test_webhook_and_health_stay_open(c):
     assert c.get("/healthz").status_code == 200
     r = c.post("/api/alertmanager", json={"alerts": []})
     assert r.status_code == 200
+
+
+@pytest.mark.parametrize("password, ok", [
+    ("correct horse battery staple", True),     # a sentence: long beats complicated
+    ("Tr0ub4dour&3x", True),                    # 13 characters, 4 kinds
+    ("Blue-Kettle-42", True),
+    ("bluekettle42!", True),                    # 3 kinds
+    ("bluekettlefortytwo", False),              # 18 letters only
+    ("aaaaaaaaaaaaaaaaaaaaaa", False),           # one character
+    ("Welcome1!!!!", False),                    # common word plus filler
+    ("Opspilot2026!", False),                   # the product name plus a year
+    ("x" * 257, False),
+])
+def test_password_strength(password, ok):
+    assert (auth.password_problems(password, "riya", "Riya Sharma") == []) is ok

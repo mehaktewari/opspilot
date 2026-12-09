@@ -65,6 +65,18 @@ class Store:
         # single-use link codes (stored hashed), and where each incident's Slack message is.
         if "slack_id" not in {r["name"] for r in self.db.execute("PRAGMA table_info(users)")}:
             self.db.execute("ALTER TABLE users ADD COLUMN slack_id TEXT")
+        # Added in Step 20: Google sign-in. A Google-only account has password_hash "!" (no password works).
+        cols = {r["name"] for r in self.db.execute("PRAGMA table_info(users)")}
+        if "email" not in cols:
+            self.db.execute("ALTER TABLE users ADD COLUMN email TEXT")
+        if "google_sub" not in cols:
+            self.db.execute("ALTER TABLE users ADD COLUMN google_sub TEXT")
+        self.db.executescript("""
+            CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users(google_sub);
+            CREATE TABLE IF NOT EXISTS oauth_states (
+                state_hash TEXT PRIMARY KEY, nonce TEXT NOT NULL, verifier TEXT NOT NULL, next_path TEXT NOT NULL,
+                link_user_id INTEGER, expires_at REAL NOT NULL);
+        """)
         self.db.executescript("""
             CREATE UNIQUE INDEX IF NOT EXISTS users_slack_id ON users(slack_id);
             CREATE TABLE IF NOT EXISTS slack_codes (
@@ -165,20 +177,65 @@ class Store:
     def user_count(self) -> int:
         return self.db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
 
-    def create_user(self, username: str, display_name: str, password_hash: str) -> dict:
-        """The first account is admin, everyone after starts as viewer. Raises ValueError if taken."""
+    def create_user(self, username: str, display_name: str, password_hash: str, role: str | None = None,
+                    email: str | None = None, google_sub: str | None = None) -> dict:
+        """The first account is admin, everyone after starts as viewer unless `role` says otherwise.
+        Raises ValueError if the username (or Google account) is taken."""
+        if role not in (None, "viewer", "approver", "admin"):
+            raise ValueError("bad role")
         with self._lock, self.db:
-            role = "admin" if self.user_count() == 0 else "viewer"
+            role = "admin" if self.user_count() == 0 else (role or "viewer")
             try:
                 cur = self.db.execute(
-                    "INSERT INTO users (username, display_name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)",
-                    (username, display_name.strip(), password_hash, role, time.time()))
+                    "INSERT INTO users (username, display_name, password_hash, role, created_at, email, google_sub) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (username, display_name.strip(), password_hash, role, time.time(), email, google_sub))
             except sqlite3.IntegrityError:
                 raise ValueError("username taken") from None
         return self.user(cur.lastrowid)
 
+    # ---------- Google sign-in (Step 20) ----------
+    def user_by_google(self, sub: str) -> dict | None:
+        r = self.db.execute("SELECT id FROM users WHERE google_sub = ?", (sub,)).fetchone()
+        return self.user(r["id"]) if r else None
+
+    def username_taken(self, username: str) -> bool:
+        return self.db.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone() is not None
+
+    def link_google(self, uid: int, sub: str, email: str) -> dict:
+        with self._lock, self.db:
+            if self.db.execute("SELECT 1 FROM users WHERE google_sub = ? AND id != ?", (sub, uid)).fetchone():
+                raise ValueError("this Google account is linked to another user")
+            self.db.execute("UPDATE users SET google_sub = ?, email = ? WHERE id = ?", (sub, email, uid))
+        return self.user(uid)
+
+    def unlink_google(self, uid: int) -> None:
+        """Only for accounts that also have a password, so nobody locks themselves out."""
+        with self._lock, self.db:
+            r = self.db.execute("SELECT password_hash FROM users WHERE id = ?", (uid,)).fetchone()
+            if not r or r["password_hash"] == "!":
+                raise ValueError("set a password first")
+            self.db.execute("UPDATE users SET google_sub = NULL WHERE id = ?", (uid,))
+
+    def save_oauth_state(self, state_hash: str, nonce: str, verifier: str, next_path: str,
+                         link_user_id: int | None, ttl: float) -> None:
+        now = time.time()
+        with self._lock, self.db:
+            self.db.execute("DELETE FROM oauth_states WHERE expires_at < ?", (now,))
+            self.db.execute("INSERT INTO oauth_states VALUES (?, ?, ?, ?, ?, ?)",
+                            (state_hash, nonce, verifier, next_path, link_user_id, now + ttl))
+
+    def take_oauth_state(self, state_hash: str) -> dict | None:
+        """The saved attempt, once: it is deleted on first use, and ignored when expired."""
+        with self._lock, self.db:
+            r = self.db.execute("SELECT * FROM oauth_states WHERE state_hash = ?", (state_hash,)).fetchone()
+            if not r:
+                return None
+            self.db.execute("DELETE FROM oauth_states WHERE state_hash = ?", (state_hash,))
+        return dict(r) if r["expires_at"] >= time.time() else None
+
     def user(self, uid: int) -> dict | None:
-        r = self.db.execute("SELECT id, username, display_name, role, created_at, last_login_at, slack_id FROM users WHERE id = ?",
+        r = self.db.execute("SELECT id, username, display_name, role, created_at, last_login_at, slack_id, email, google_sub, password_hash != '!' AS has_password FROM users WHERE id = ?",
                             (uid,)).fetchone()
         return dict(r) if r else None
 
@@ -188,7 +245,7 @@ class Store:
 
     def users(self) -> list[dict]:
         return [dict(r) for r in self.db.execute(
-            "SELECT id, username, display_name, role, created_at, last_login_at, slack_id FROM users ORDER BY id")]
+            "SELECT id, username, display_name, role, created_at, last_login_at, slack_id, email, google_sub, password_hash != '!' AS has_password FROM users ORDER BY id")]
 
     def set_role(self, uid: int, role: str) -> dict:
         """Change a role. Refuses to remove the last admin."""

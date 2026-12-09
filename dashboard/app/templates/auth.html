@@ -16,6 +16,10 @@
 
     {% if errors %}<div class="alert" role="alert"><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
 
+    {% if google_on %}
+    <a class="btn btn-lg btn-google" href="/auth/google{% if mode == 'login' and next and next != '/app' %}?next={{ next | urlencode }}{% endif %}">Continue with Google</a>
+    <p class="or"><span>or {{ "with a username" if mode == "login" else "create a username" }}</span></p>
+    {% endif %}
     {% if mode == "register" and not open %}
       <p>New accounts are closed on this OpsPilot. Ask an admin to open them.</p>
     {% else %}
@@ -31,13 +35,23 @@
       </label>
       {% endif %}
       <label>Password
-        <input type="password" name="password" required {% if mode == "register" %}minlength="10" autocomplete="new-password"{% else %}autocomplete="current-password"{% endif %} maxlength="256">
+        <input type="password" name="password" required {% if mode == "register" %}minlength="12" autocomplete="new-password" data-strength aria-describedby="pw-rules"{% else %}autocomplete="current-password"{% endif %} maxlength="256">
       </label>
       {% if mode == "register" %}
       <label>Password again
-        <input type="password" name="confirm" required minlength="10" autocomplete="new-password" maxlength="256">
+        <input type="password" name="confirm" required minlength="12" autocomplete="new-password" maxlength="256" data-confirm-of="password">
       </label>
-      <p class="hint">At least 10 characters. A short sentence is easier to remember than symbols.</p>
+      <div class="pw-rules" id="pw-rules" aria-live="polite">
+        <div class="pw-meter" aria-hidden="true"><span></span></div>
+        <p class="pw-verdict muted small">A strong password needs:</p>
+        <ul>
+          <li data-rule="length">At least 12 characters</li>
+          <li data-rule="mix">3 of: lowercase, UPPERCASE, digits, symbols (or 20+ characters, like a short sentence)</li>
+          <li data-rule="common">Not a common password, keyboard run or repeated characters</li>
+          <li data-rule="name">Not your username or name</li>
+          <li data-rule="match">Both passwords match</li>
+        </ul>
+      </div>
       {% endif %}
       <button class="btn btn-lg" type="submit">{{ "Sign in" if mode == "login" else "Create account" }}</button>
     </form>

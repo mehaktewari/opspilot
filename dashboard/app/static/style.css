@@ -366,3 +366,30 @@ html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
   .site-footer-in { grid-template-columns: 1fr 1fr; }
   .chat-fields { grid-template-columns: 1fr; }
 }
+
+/* Google sign-in (Step 20) */
+.btn-google { display: block; text-align: center; width: 100%; margin-top: 1.2rem; background: var(--surface); color: var(--ink); border-color: var(--line); }
+.btn-google:hover { border-color: var(--ink); filter: none; }
+.or { display: flex; align-items: center; gap: .8rem; color: var(--steel); font-size: .85rem; margin: 1.2rem 0 0; }
+.or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.sub-h { margin-top: 1.4rem; }
+.methods { list-style: none; padding: 0; margin: 0; display: grid; gap: .6rem; }
+.methods li { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.methods .inline-form { display: inline; }
+
+/* New-password rules, ticked off while typing (Step 20) */
+.pw-rules { margin-top: -.2rem; }
+.pw-rules ul { list-style: none; padding: 0; margin: .3rem 0 0; display: grid; gap: .25rem; font-size: .85rem; color: var(--steel); }
+.pw-rules li { padding-left: 1.4rem; position: relative; }
+.pw-rules li::before { content: ""; position: absolute; left: .2rem; top: .45em; width: .55rem; height: .55rem; border-radius: 50%; border: 1.5px solid var(--line); }
+.pw-rules li.met { color: var(--ink); }
+.pw-rules li.met::before { border: 0; width: .65rem; height: .35rem; border-radius: 0; top: .4em;
+  border-left: 2.5px solid var(--teal); border-bottom: 2.5px solid var(--teal); transform: rotate(-45deg); }
+.pw-meter { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.pw-meter span { display: block; height: 100%; width: 0; background: var(--red); transition: width .2s; }
+.pw-rules[data-level="weak"] .pw-meter span { width: 25%; }
+.pw-rules[data-level="fair"] .pw-meter span { width: 55%; background: var(--amber); }
+.pw-rules[data-level="good"] .pw-meter span { width: 80%; background: var(--teal); }
+.pw-rules[data-level="great"] .pw-meter span { width: 100%; background: var(--teal); }
+.pw-verdict { margin: .4rem 0 0; }
+@media (prefers-reduced-motion: reduce) { .pw-meter span { transition: none; } }

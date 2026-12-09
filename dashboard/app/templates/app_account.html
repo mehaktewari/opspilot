@@ -2,6 +2,7 @@
 {% block title %}Account: OpsPilot{% endblock %}
 {% block heading %}Account{% endblock %}
 {% block content %}
+{% if errors %}<div class="alert" role="alert"><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
 <div class="grid-2">
   <section class="panel">
     <h2>You</h2>
@@ -9,7 +10,25 @@
       <dt>Name</dt><dd>{{ me.display_name }}</dd>
       <dt>Username</dt><dd><code>{{ me.username }}</code></dd>
       <dt>Role</dt><dd><span class="role role-{{ me.role }}">{{ me.role }}</span></dd>
+      {% if me.email %}<dt>Email</dt><dd>{{ me.email }}</dd>{% endif %}
     </dl>
+
+    <h2 class="sub-h">Ways to sign in</h2>
+    <ul class="methods">
+      <li><b>Password</b> {% if me.has_password %}<span class="ok">set</span>{% else %}<span class="muted">none, you sign in with Google</span>{% endif %}</li>
+      <li><b>Google</b>
+        {% if me.google_sub %}<span class="ok">connected</span>
+          {% if me.has_password %}
+          <form method="post" action="/app/account/google/unlink" class="inline-form" data-confirm="Disconnect Google? You can still sign in with your password.">
+            <input type="hidden" name="csrf" value="{{ user.csrf }}"><button class="btn btn-sm btn-quiet">Disconnect</button>
+          </form>{% endif %}
+        {% elif google_on %}
+          <form method="post" action="/app/account/google/link" class="inline-form">
+            <input type="hidden" name="csrf" value="{{ user.csrf }}"><button class="btn btn-sm btn-quiet">Connect Google</button>
+          </form>
+        {% else %}<span class="muted">not set up on this OpsPilot</span>{% endif %}
+      </li>
+    </ul>
   </section>
 
   <section class="panel slack-panel">

@@ -19,7 +19,16 @@ from collections import defaultdict, deque
 ROLES = ("viewer", "approver", "admin")
 COOKIE = "opspilot_session"
 SESSION_SECONDS = 12 * 3600
-PASSWORD_MIN = 10
+PASSWORD_MIN = 12
+PASSPHRASE_MIN = 20          # this long, any characters will do (a sentence is strong and easy to remember)
+_COMMON = {
+    "password", "passw0rd", "password1", "password123", "p@ssw0rd", "p@ssword", "welcome", "welcome1",
+    "qwerty", "qwerty123", "qwertyuiop", "letmein", "iloveyou", "admin", "admin123", "administrator",
+    "changeme", "secret", "monkey", "dragon", "sunshine", "princess", "football", "baseball", "master",
+    "trustno1", "superman", "starwars", "whatever", "opspilot", "opspilot123", "devops", "kubernetes",
+    "india123", "india@123", "abc123", "abcd1234", "test1234", "default", "root", "toor", "login",
+}
+_SEQUENCES = ("abcdefghijklmnopqrstuvwxyz", "qwertyuiopasdfghjklzxcvbnm", "01234567890")
 USERNAME = re.compile(r"^[a-z0-9][a-z0-9._-]{2,31}$")
 # Names the system itself uses in the audit log; people cannot register them.
 RESERVED = re.compile(r"^(opspilot.*|api|alertmanager|admin|root|system)$")
@@ -72,15 +81,42 @@ def validate_new_account(username: str, display_name: str, password: str, confir
         errors.append("That username is reserved. Pick another one.")
     if not 1 <= len(display_name.strip()) <= 64:
         errors.append("Name: between 1 and 64 characters.")
-    if len(password) < PASSWORD_MIN:
-        errors.append(f"Password: at least {PASSWORD_MIN} characters.")
-    elif len(password) > 256:
-        errors.append("Password: at most 256 characters.")
-    elif password.lower() in (username.lower(), "password12", "1234567890", "opspilot123"):
-        errors.append("Password: too easy to guess.")
+    errors += password_problems(password, username, display_name)
     if password != confirm:
         errors.append("The two passwords do not match.")
     return errors
+
+
+def password_kinds(password: str) -> int:
+    """How many of: lowercase, uppercase, digits, symbols (a space counts as a symbol)."""
+    return sum(bool(re.search(p, password)) for p in (r"[a-z]", r"[A-Z]", r"[0-9]", r"[^A-Za-z0-9]"))
+
+
+def password_problems(password: str, username: str = "", name: str = "") -> list[str]:
+    """Why a new password is too weak, in plain words. Empty list means it is strong enough.
+
+    Rules: at least 12 characters; under 20 characters it must mix 3 of lowercase, uppercase,
+    digits and symbols (20+ characters, such as a short sentence, can be anything); and it must not be
+    a common password, contain your username or name, be mostly one character, or a keyboard run."""
+    if len(password) > 256:
+        return ["Password: at most 256 characters."]
+    problems = []
+    if len(password) < PASSWORD_MIN:
+        problems.append(f"Password: at least {PASSWORD_MIN} characters.")
+    elif len(password) < PASSPHRASE_MIN and password_kinds(password) < 3:
+        problems.append(f"Password: mix at least 3 of lowercase, UPPERCASE, digits and symbols, "
+                        f"or use {PASSPHRASE_MIN}+ characters (a short sentence works).")
+    low = password.lower()
+    core = re.sub(r"[^a-z]", "", low)
+    if low in _COMMON or core in _COMMON or re.sub(r"[\d\W_]+$", "", low) in _COMMON:
+        problems.append("Password: too easy to guess (it is a very common password).")
+    elif len(set(password)) < 5 or any(seq[i:i + 6] in low or seq[::-1][i:i + 6] in low
+                                       for seq in _SEQUENCES for i in range(len(seq) - 5)):
+        problems.append("Password: too easy to guess (repeated characters or a keyboard run like 123456 or qwerty).")
+    parts = {username.lower()} | {w.lower() for w in re.split(r"\W+", name or "") if len(w) >= 4}
+    if any(len(p) >= 3 and p in low for p in parts):
+        problems.append("Password: must not contain your username or name.")
+    return problems
 
 
 class LoginThrottle:

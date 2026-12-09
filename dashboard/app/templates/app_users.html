@@ -5,14 +5,15 @@
 <section class="panel">
   <p class="muted">Viewers can see everything. Approvers can also approve, reject, run fixes and ask the AI.
     Admins can also change roles here. New accounts are <b>{{ registration }}</b>{% if registration == "open" %} (set OPSPILOT_REGISTRATION=closed to stop sign-ups){% endif %}.</p>
-  <p class="muted">Slack: <b>{{ slack_status }}</b>{% if slack_error %}. <span class="err">Last Slack error: {{ slack_error }}</span>{% endif %}</p>
+  <p class="muted">Google sign-in: <b>{{ google_status }}</b>. Slack: <b>{{ slack_status }}</b>{% if slack_error %}. <span class="err">Last Slack error: {{ slack_error }}</span>{% endif %}</p>
   <table class="list">
-    <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Slack</th><th>Last sign-in</th></tr></thead>
+    <thead><tr><th>Name</th><th>Username</th><th>Sign-in</th><th>Role</th><th>Slack</th><th>Last sign-in</th></tr></thead>
     <tbody>
     {% for p in people %}
       <tr>
         <td>{{ p.display_name }}{% if p.id == user.id %} <span class="muted">(you)</span>{% endif %}</td>
         <td><code>{{ p.username }}</code></td>
+        <td class="small">{% if p.google_sub %}Google{% if p.email %}<br><span class="muted">{{ p.email }}</span>{% endif %}{% endif %}{% if p.google_sub and p.has_password %}<br>{% endif %}{% if p.has_password %}Password{% endif %}</td>
         <td>
           <form method="post" action="/app/users/{{ p.id }}/role" class="inline-form">
             <input type="hidden" name="csrf" value="{{ user.csrf }}">

@@ -48,7 +48,7 @@ from opspilot_agent import envfile, explain as ai, llm, runbooks
 from opspilot_agent.analyzer import diagnose
 from opspilot_agent.scenario import load as load_scenario, parse as parse_scenario
 
-from . import alerts, auth, executor, slack
+from . import alerts, auth, executor, google, slack
 from .alerts import AlertSettings
 from .executor import Settings
 from .store import Store
@@ -79,7 +79,8 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
                settings: Settings | None = None, alert_settings: AlertSettings | None = None,
                llm_config: "llm.LLMConfig | None | str" = "env", api_token: str | None = "env",
                registration: str | None = None, slack_settings: "slack.SlackSettings | None | str" = "env",
-               slack_transport=None, slack_sync: bool = False, slack_socket: bool = True) -> FastAPI:
+               slack_transport=None, slack_sync: bool = False, slack_socket: bool = True,
+               google_settings: "google.GoogleSettings | None | str" = "env", google_transport=None) -> FastAPI:
     store = store or Store(os.environ.get("DASHBOARD_DB", "opspilot-dashboard.db"))
     settings = settings or Settings.from_env()
     alert_settings = alert_settings or AlertSettings.from_env()
@@ -94,6 +95,15 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
     registration = (registration or os.environ.get("OPSPILOT_REGISTRATION") or "open").lower()
     throttle = auth.LoginThrottle()
     scenarios_dir = scenarios_dir or Path(os.environ.get("SCENARIOS_DIR", REPO / "agent" / "scenarios"))
+    google_error = None
+    if google_settings == "env":
+        try:
+            google_settings = google.GoogleSettings.from_env()
+        except google.GoogleConfigError as e:     # misconfigured: password sign-in still works, say why
+            google_settings, google_error = None, str(e)
+    google_status = ("on" + (f" (only {', '.join(google_settings.allowed_domains)})" if google_settings.allowed_domains else "")
+                     if google_settings else f"off ({google_error})" if google_error
+                     else "off (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)")
     slack_error = None
     if slack_settings == "env":
         try:
@@ -122,6 +132,7 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
 
     app = FastAPI(title="OpsPilot", docs_url="/api/docs", redoc_url=None, lifespan=lifespan)
     app.state.slack_status = slack_status
+    app.state.google_status = google_status
     app.state.store = store
     app.state.settings = settings
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -170,7 +181,8 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
         return u
 
     def render(request: Request, name: str, ctx: dict, status: int = 200, user: dict | None = None):
-        return templates.TemplateResponse(request, name, {"user": user, **ctx}, status_code=status)
+        return templates.TemplateResponse(request, name, {"user": user, "google_on": bool(google_settings), **ctx},
+                                          status_code=status)
 
     def form_token(request: Request) -> str:
         return request.cookies.get(FORM_COOKIE) or secrets.token_urlsafe(24)
@@ -352,6 +364,108 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
     def registration_open() -> bool:
         return registration != "closed" or store.user_count() == 0
 
+    # ---------- Sign in with Google (google.py) ----------
+    def google_start(request: Request, next_path: str, link_uid: int | None):
+        flow = google.new_flow()
+        store.save_oauth_state(google.state_hash(flow["state"]), flow["nonce"], flow["verifier"],
+                               next_path, link_uid, google.STATE_TTL)
+        resp = RedirectResponse(google.login_url(google_settings, flow), status_code=303)
+        resp.set_cookie(google.COOKIE, flow["state"], httponly=True, samesite="lax", secure=secure(request),
+                        max_age=google.STATE_TTL, path="/auth/google")
+        return resp
+
+    def google_failed(request: Request, message: str, status: int = 400):
+        user = session_user(request)
+        if user:
+            resp = account(request, user, errors=[message], status=status)
+        else:
+            tok = form_token(request)
+            resp = with_form_cookie(render(request, "auth.html", {
+                "mode": "login", "form": tok, "next": "/app", "first": store.user_count() == 0,
+                "errors": [message]}, status), tok, request)
+        resp.delete_cookie(google.COOKIE, path="/auth/google")
+        return resp
+
+    def may_join(person: dict) -> bool:
+        return (registration_open() or person["email"] in google_settings.admin_emails
+                or bool(google_settings.allowed_domains and person["domain"] in google_settings.allowed_domains))
+
+    @app.get("/auth/google")
+    def google_login(request: Request, next: str | None = None):
+        if not google_settings:
+            raise HTTPException(404, "Google sign-in is not set up on this OpsPilot.")
+        if session_user(request):
+            return RedirectResponse(safe_next(next), status_code=303)
+        return google_start(request, safe_next(next), None)
+
+    @app.post("/app/account/google/link")
+    def google_link(request: Request, csrf: str = Form("")):
+        user = form_user(request, csrf, "viewer")
+        if not google_settings:
+            raise HTTPException(404, "Google sign-in is not set up on this OpsPilot.")
+        return google_start(request, "/app/account", user["id"])
+
+    @app.post("/app/account/google/unlink")
+    def google_unlink(request: Request, csrf: str = Form("")):
+        user = form_user(request, csrf, "viewer")
+        try:
+            store.unlink_google(user["id"])
+        except ValueError:
+            return account(request, user, errors=["Your account has no password, so Google is your only way in. "
+                                                  "It stays connected."], status=409)
+        return RedirectResponse("/app/account", status_code=303)
+
+    @app.get(google.CALLBACK)
+    def google_callback(request: Request, state: str = "", code: str = "", error: str = ""):
+        if not google_settings:
+            raise HTTPException(404, "Google sign-in is not set up on this OpsPilot.")
+        cookie = request.cookies.get(google.COOKIE)
+        if not (state and auth.same(cookie, state)):
+            return google_failed(request, "This sign-in was started in another browser or has expired. Try again.")
+        saved = store.take_oauth_state(google.state_hash(state))
+        if not saved:
+            return google_failed(request, "This sign-in has expired or was already used. Try again.")
+        if error:
+            return google_failed(request, "Google sign-in was cancelled." if error == "access_denied"
+                                 else "Google could not sign you in. Try again.")
+        if not code or len(code) > 2048:
+            return google_failed(request, "Google did not send a sign-in code. Try again.")
+        try:
+            claims = google.exchange(google_settings, code, saved["verifier"], google_transport)
+            person = google.check(google_settings, claims, saved["nonce"])
+        except google.GoogleError as e:
+            return google_failed(request, str(e))
+
+        if saved["link_user_id"]:                       # connecting Google to the signed-in account
+            me = session_user(request)
+            if not me or me["id"] != saved["link_user_id"]:
+                return google_failed(request, "Sign in again, then connect Google from your Account page.")
+            try:
+                store.link_google(me["id"], person["sub"], person["email"])
+            except ValueError:
+                return google_failed(request, "That Google account is already connected to another OpsPilot account.", 409)
+            resp = RedirectResponse("/app/account", status_code=303)
+            resp.delete_cookie(google.COOKIE, path="/auth/google")
+            return resp
+
+        user = store.user_by_google(person["sub"])
+        if not user:
+            if not may_join(person):
+                return google_failed(request, "There is no OpsPilot account for this Google account, and new sign-ups "
+                                              "are closed. Ask an admin to let you in.", 403)
+            role = "admin" if person["email"] in google_settings.admin_emails else None
+            name = google.username_from(person["email"], store.username_taken, auth.RESERVED)
+            try:
+                user = store.create_user(name, person["name"], "!", role=role, email=person["email"],
+                                         google_sub=person["sub"])
+            except ValueError:                            # two first sign-ins at the same moment
+                user = store.user_by_google(person["sub"])
+                if not user:
+                    return google_failed(request, "Could not create your account. Try again.", 409)
+        resp = start_session(request, user["id"], saved["next_path"])
+        resp.delete_cookie(google.COOKIE, path="/auth/google")
+        return resp
+
     @app.get("/register", response_class=HTMLResponse)
     def register_page(request: Request):
         if session_user(request):
@@ -450,6 +564,7 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
         user = page_user(request, "admin")
         return render(request, "app_users.html", {"page": "users", "people": store.users(),
                                                   "registration": registration, "slack_status": slack_status,
+                                                  "google_status": google_status,
                                                   "slack_error": notifier.last_error if notifier else None},
                       user=user)
 
@@ -461,12 +576,13 @@ def create_app(store: Store | None = None, scenarios_dir: Path | None = None, se
         store.unlink_slack(uid)
         return RedirectResponse("/app/users", status_code=303)
 
-    def account(request: Request, user: dict, code: str | None = None):
+    def account(request: Request, user: dict, code: str | None = None, errors: list | None = None, status: int = 200):
         me = store.user(user["id"])
-        return render(request, "app_account.html", {"page": "account", "me": me, "code": code,
+        return render(request, "app_account.html", {"page": "account", "me": me, "code": code, "errors": errors,
+                                                    "google_status": google_status,
                                                     "slack_on": bool(slack_settings),
                                                     "slack_status": slack_status,
-                                                    "code_minutes": slack.CODE_TTL // 60}, user=user)
+                                                    "code_minutes": slack.CODE_TTL // 60}, status, user=user)
 
     @app.get("/app/account", response_class=HTMLResponse)
     def account_page(request: Request):
@@ -629,5 +745,6 @@ def _ago(t: float) -> str:
 envfile.load(REPO / ".env")
 app = create_app()
 logging.getLogger("uvicorn.error").info(
-    "OpsPilot dashboard: AI explanations %s; API token %s; Slack %s", app.state.ai_status,
-    "set" if os.environ.get("OPSPILOT_API_TOKEN") else "not set (scripts must sign in)", app.state.slack_status)
+    "OpsPilot dashboard: AI explanations %s; API token %s; Slack %s; Google sign-in %s", app.state.ai_status,
+    "set" if os.environ.get("OPSPILOT_API_TOKEN") else "not set (scripts must sign in)", app.state.slack_status,
+    app.state.google_status)
