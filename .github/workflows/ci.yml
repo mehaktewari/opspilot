@@ -159,6 +159,47 @@ jobs:
           docker logs svc
           exit 1
 
+  docker-build-opspilot:
+    name: docker build (opspilot)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build image
+        run: docker build -f dashboard/Dockerfile -t opspilot/opspilot:${{ github.sha }} .
+
+      - name: Check the image
+        env:
+          IMAGE: opspilot/opspilot:${{ github.sha }}
+        run: |
+          # runs as a non-root user, with no secrets or tests inside
+          test "$(docker run --rm --entrypoint id "$IMAGE" -u)" = 10001
+          docker run --rm --entrypoint sh "$IMAGE" -c '! find /app /venv /data /home \( -name ".env" -o -name "*.key" -o -name "*.db" \) 2>/dev/null | grep -q .'
+          docker run --rm --entrypoint sh "$IMAGE" -c 'test ! -d /app/dashboard/tests && test ! -d /app/.git && git --version'
+          docker image inspect "$IMAGE" --format 'size: {{.Size}} bytes'
+
+      - name: Smoke test container
+        env:
+          IMAGE: opspilot/opspilot:${{ github.sha }}
+        run: |
+          docker run -d --name opspilot -p 8080:8080 -e OPSPILOT_API_TOKEN=ci-only-token "$IMAGE"
+          for i in $(seq 1 30); do
+            curl -fsS localhost:8080/healthz && break
+            sleep 1
+          done
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/)" = 200
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/app)" = 303
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/api/incidents)" = 401
+          curl -fsS -X POST localhost:8080/api/incidents -H "Authorization: Bearer ci-only-token" \
+            -H "Content-Type: application/json" -d '{"scenario": "bad-deploy"}' | grep -q '"verdict":"bad_deploy"'
+          sleep 31   # the image's own health check has run by now
+          test "$(docker inspect -f '{{.State.Health.Status}}' opspilot)" = healthy
+          docker exec opspilot test -s /data/opspilot.db
+      - name: Logs
+        if: failure()
+        run: docker logs opspilot || true
+
   k8s-validate:
     name: validate helm chart
     runs-on: ubuntu-latest

@@ -3,12 +3,18 @@ name: Release images
 # Builds, pushes and signs container images on GitHub Container Registry (ghcr.io).
 #   push to main  -> ghcr.io/<owner>/opspilot-<svc>:main and :sha-<short>   (used by staging)
 #   tag v1.2.3    -> ghcr.io/<owner>/opspilot-<svc>:1.2.3                    (used by prod)
+#   OpsPilot itself (dashboard/Dockerfile) -> ghcr.io/<owner>/opspilot, with the same tags.
 on:
   push:
     branches: [main]
     tags: ["v*.*.*"]
     paths:
       - "services/**"
+      - "dashboard/**"
+      - "agent/**"
+      - "policies/**"
+      - "docs/runbooks/**"
+      - ".dockerignore"
       - ".github/workflows/release.yml"
   workflow_dispatch:
 
@@ -30,9 +36,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [inventory, orders]
+        include:
+          - service: inventory
+            image: opspilot-inventory
+            context: services/inventory
+            file: services/inventory/Dockerfile
+            what: OpsPilot sample service, inventory
+          - service: orders
+            image: opspilot-orders
+            context: services/orders
+            file: services/orders/Dockerfile
+            what: OpsPilot sample service, orders
+          - service: opspilot
+            image: opspilot
+            context: .
+            file: dashboard/Dockerfile
+            what: OpsPilot, the AI DevOps teammate (web app, agent, safety policy)
     env:
-      IMAGE: ghcr.io/${{ github.repository_owner }}/opspilot-${{ matrix.service }}
+      IMAGE: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -54,14 +75,15 @@ jobs:
             type=sha,prefix=sha-
             type=semver,pattern={{version}}
           labels: |
-            org.opencontainers.image.title=opspilot-${{ matrix.service }}
-            org.opencontainers.image.description=OpsPilot sample service: ${{ matrix.service }}
+            org.opencontainers.image.title=${{ matrix.image }}
+            org.opencontainers.image.description=${{ matrix.what }}
 
       - name: Build and push
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: services/${{ matrix.service }}
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
