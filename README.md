@@ -346,6 +346,15 @@ domains, name the admins by email, and connect Google to an existing account fro
 page. `dashboard/create_admin.py` creates the admin account from the command line before anyone
 signs up. Setup: [docs/google-signin.md](docs/google-signin.md).
 
+### Connect GitHub
+
+Admins connect a GitHub account on the **GitHub** page, pick the deploy repositories and say which
+services each one deploys. An approved fix then becomes a **pull request** (default) or a **push**
+to the default branch, chosen per repository. The token is stored encrypted and never put in a URL,
+a command line or `.git/config`. Setup: [docs/github.md](docs/github.md).
+
+![Connect GitHub](docs/screenshots/github.png)
+
 ## Security
 
 `.github/workflows/security.yml` runs on every push, every PR, and weekly:
@@ -378,3 +387,4 @@ Findings are uploaded as SARIF to the repo's **Security → Code scanning** tab.
 - [x] RAG over runbooks, AI red-team tests in CI
 - [x] Slack approvals: Approve / Reject / Run the fix buttons, linked accounts, Socket Mode or signed HTTP
 - [x] Product website, and sign in with Google (OIDC + PKCE, company domains, admin emails)
+- [x] Connect GitHub: pick repositories, fix by pull request or push, token encrypted
